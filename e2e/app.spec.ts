@@ -347,6 +347,11 @@ test('a file reopens at the spot and zoom where it was left', async ({ page }) =
   await page.locator('.template', { hasText: 'System architecture' }).click()
   await expect.poll(async () => (await stored(page)).contents[0]?.elements.length).toBeGreaterThan(10)
   const zoom = page.getByRole('button', { name: 'Reset zoom' })
+  // Zoom to fit uses the whole canvas, not a strip beside the tools.
+  await canvas(page).click({ position: { x: 600, y: 650 } })
+  await page.keyboard.press('Shift+1')
+  await page.waitForTimeout(700)
+  expect(parseInt((await zoom.textContent())!)).toBeGreaterThanOrEqual(40)
   const box = (await canvas(page).boundingBox())!
   // Zoom in, then pan away with the hand tool.
   await page.getByRole('button', { name: 'Zoom in' }).click()
@@ -615,4 +620,40 @@ test('3D tools: turn, scale, opacity, layers, canvas visibility and combining', 
   await expect(page.getByRole('button', { name: 'X-ray' })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('button', { name: 'Hide Roof' })).toBeVisible()
   await expect(page.locator('.toast.error')).toHaveCount(0)
+})
+
+test('the user guide opens from the app, shows the current version and works offline', async ({ page, context }) => {
+  await page.goto('/')
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await expect(page.getByText('Ready to work offline')).toBeVisible()
+  const [guide] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: 'Help and guide' }).click()])
+  await expect(guide.getByRole('heading', { name: 'Getting started', level: 1 })).toBeVisible()
+  const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+  await expect(guide.getByText(`Version ${version}`)).toBeVisible()
+
+  // Every page opens, with its diagrams drawn and no missing pictures.
+  const links = await guide.locator('.docs-nav a').all()
+  expect(links.length).toBe(10)
+  for (const link of links) {
+    await link.click()
+    await expect(guide.locator('article h1')).toHaveText((await link.textContent())!)
+    await expect(guide.locator('pre > code.language-mermaid')).toHaveCount(0)
+    await expect.poll(() => guide.locator('article img').evaluateAll((imgs) => imgs.filter((i) => (i as HTMLImageElement).complete && !(i as HTMLImageElement).naturalWidth).length)).toBe(0)
+  }
+  // Links inside the guide go to the right section.
+  await guide.getByRole('link', { name: 'Layers', exact: true }).first().click()
+  await expect(guide).toHaveURL(/#\/3d\/layers$/)
+  await expect(guide.getByRole('heading', { name: 'Layers', level: 2 })).toBeInViewport()
+
+  // From inside a file, the help button opens the page for the view on screen.
+  await page.getByRole('button', { name: 'New file' }).click()
+  await page.getByRole('button', { name: '3D', exact: true }).click()
+  const [fromFile] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: 'Help and guide' }).click()])
+  await expect(fromFile.getByRole('heading', { name: 'The 3D view', level: 1 })).toBeVisible()
+
+  // The guide is part of the offline copy of the app.
+  await context.setOffline(true)
+  await guide.reload()
+  await expect(guide.getByRole('heading', { name: 'The 3D view', level: 1 })).toBeVisible()
+  await expect(guide.locator('article img').first()).toBeVisible()
 })

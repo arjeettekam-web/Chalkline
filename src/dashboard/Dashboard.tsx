@@ -4,7 +4,7 @@ import {
 } from 'lucide-react'
 import {
   Copy, Download, FileText, Folder as FolderIcon, FolderInput, FolderPlus, Files, MoreHorizontal, Pencil, Plus, RotateCcw,
-  Search, Star, Trash2, Upload, WifiOff,
+  CircleHelp, Search, Star, Trash2, Upload, WifiOff,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { openFile } from '../App'
@@ -281,6 +281,9 @@ export function Dashboard() {
           >
             <Download size={16} /> Back up everything
           </button>
+          <a className="btn ghost" href="./docs/" target="_blank" rel="noopener">
+            <CircleHelp size={16} /> Help and guide
+          </a>
           <ThemePicker withLabel />
         </div>
       </aside>

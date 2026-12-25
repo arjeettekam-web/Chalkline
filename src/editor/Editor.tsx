@@ -4,7 +4,7 @@ import {
 } from '@excalidraw/excalidraw'
 import type { ExcalidrawElement, OrderedExcalidrawElement } from '@excalidraw/excalidraw/element/types'
 import type { AppState, BinaryFileData, BinaryFiles, ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from '@excalidraw/excalidraw/types'
-import { ArrowLeft, Braces, Check, ChevronLeft, ChevronRight, CircleAlert, Download, Eye, Grid3x3, LoaderCircle, Pencil, Upload } from 'lucide-react'
+import { ArrowLeft, Braces, Check, CircleHelp, ChevronLeft, ChevronRight, CircleAlert, Download, Eye, Grid3x3, LoaderCircle, Pencil, Upload } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { openDashboard } from '../App'
 import { addToLibrary, excerptOf } from '../dashboard/actions'
@@ -32,6 +32,9 @@ import { registerSave } from './saves'
 
 // three.js is only downloaded when someone opens the 3D view or exports a model.
 const Scene3D = lazy(() => import('../three/Scene3D'))
+
+/** The guide page that explains each view; the help button opens the one for the view on screen. */
+const GUIDE_PAGE: Record<View, string> = { doc: 'document', split: 'start', canvas: 'canvas', '3d': '3d' }
 
 type Loaded = { meta: FileMeta; content: FileContent; assets: BinaryFileData[] }
 type SaveState = 'saved' | 'saving' | { error: string }
@@ -684,6 +687,9 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
             },
           ]}
         />
+        <a className="icon-btn" href={`./docs/#/${GUIDE_PAGE[shownView]}`} target="_blank" rel="noopener" aria-label="Help and guide" title="Help and guide">
+          <CircleHelp size={17} />
+        </a>
         <ThemePicker />
       </header>
 
@@ -767,6 +773,18 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
           onPointerLeave={(e) => delete e.currentTarget.dataset.glow}
           aria-label="Canvas"
           hidden={shownView === 'doc' || !flat}
+          // The canvas's own "zoom to fit" leaves room for a toolbar across the top. Ours runs down
+          // the side, so it would shrink everything into a strip: do the fitting here instead.
+          onKeyDownCapture={(e) => {
+            if (!api || !e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || (e.code !== 'Digit1' && e.code !== 'Digit2')) return
+            if ((e.target as HTMLElement).closest('input, textarea, [contenteditable]')) return
+            const chosen = api.getSceneElements().filter((el) => api.getAppState().selectedElementIds[el.id])
+            // Shift+1 fits everything; Shift+2 fits the selection.
+            if (e.code === 'Digit2' && !chosen.length) return
+            e.preventDefault()
+            e.stopPropagation()
+            api.scrollToContent(e.code === 'Digit2' ? chosen : undefined, { fitToContent: true, animate: true })
+          }}
           onDropCapture={(e) => {
             // Handle dropped files here so a dropped drawing is added, never swapped in.
             if (!e.dataTransfer.files.length || !api) return
@@ -794,6 +812,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
               <MainMenu.DefaultItems.SaveAsImage />
               <MainMenu.DefaultItems.SearchMenu />
               <MainMenu.DefaultItems.Help />
+              <MainMenu.ItemLink href="./docs/">User guide</MainMenu.ItemLink>
               <MainMenu.DefaultItems.ClearCanvas />
               <MainMenu.Separator />
               <MainMenu.DefaultItems.ChangeCanvasBackground />

@@ -8,6 +8,8 @@ No account, no server, no tracking. Files are stored in the browser you draw in,
 
 Built for software engineers and product managers: architecture diagrams, sequence diagrams, schemas, roadmaps, PRDs and design docs.
 
+**New here? Read the [user guide](docs/guide/01-getting-started.md).** It is also built into the app, under **Help and guide**, and works offline.
+
 ## What it does
 
 - **Canvas** — shapes, arrows that stay attached, freehand, text, images, frames, a shape library, colours and styles. Smooth zoom and pan (pinch or Ctrl/⌘ + scroll to zoom, Space + drag to pan, Shift + 1 to fit). The canvas is [Excalidraw](https://github.com/excalidraw/excalidraw).
@@ -95,11 +97,25 @@ src/
   editor/            canvas, document editor, autosave, diagram-as-code dialog
   formats/           import and export; drawio.ts is the draw.io converter
   three/             3D: model.ts turns a drawing into solids, build.ts into three.js objects
+  docs/              the guide viewer (the pages themselves are in docs/guide/)
 tests/               unit tests
 e2e/                 browser tests: persistence, round trips, offline, two tabs
 ```
 
 The dashboard does not load the canvas code; that arrives when a file is opened. The 3D engine arrives when the 3D view is first opened or a model is exported. Heights are stored on the shapes themselves (`customData.solid`), so they survive an `.excalidraw` export and undo like any other edit.
+
+## The user guide, and releasing a version
+
+The guide is written in Markdown in [`docs/guide/`](docs/guide/) and is served by the app at `/docs/`. It is versioned with the code: the page header shows the version from `package.json`, and features carry a "New in x.y.z" badge.
+
+When you release a version:
+
+1. Bump `version` in `package.json`.
+2. Add a `## x.y.z` section at the top of [`docs/guide/changelog.md`](docs/guide/changelog.md) saying what changed.
+3. Update the pages the change touches, and mark new features with `{since x.y.z}`.
+4. If the interface changed, retake the pictures: `npm run build && npm run preview -- --port 4173`, then `npm run guide:screenshots` in another terminal.
+
+`npm test` fails if step 2 is missed, if a page links to a section or picture that does not exist, or if a `{since}` badge names a version with no changelog entry. A new page needs a line in [`src/docs/pages.ts`](src/docs/pages.ts).
 
 ## Roadmap
 
