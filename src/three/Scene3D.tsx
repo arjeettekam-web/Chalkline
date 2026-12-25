@@ -1,13 +1,52 @@
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types'
-import { Box, Circle, Diamond, MousePointer2, RotateCcw, ScanEye, Square, Trash2 } from 'lucide-react'
+import { Box, Circle, Diamond, Eye, EyeOff, MousePointer2, Plus, RotateCcw, ScanEye, Square, Trash2, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { loadCanvasFonts } from '../editor/mermaid'
 import type { Theme } from '../themes'
+import { promptDialog } from '../ui/dialog'
+import type { BooleanOp } from './boolean'
 import { buildGroup, dispose } from './build'
-import { buildModel, MAX_HEIGHT, type Footprint, type Solid, type SolidProps } from './model'
-import { MIN_SIDE } from './resize'
+import { BASE_LAYER, buildModel, MAX_HEIGHT, type Layer, type Solid } from './model'
+import { MIN_SIDE, type Placement } from './resize'
+
+export type NewKind = 'rectangle' | 'ellipse' | 'diamond'
+
+/** An edit to one solid. Everything is optional; only what is given changes. */
+export interface SolidChange {
+  placement?: Placement
+  height?: number
+  lift?: number
+  /** Forget the height and lift set by hand. */
+  auto?: true
+  /** 0 to 100. */
+  opacity?: number
+  color?: string
+  layer?: string
+  onCanvas?: boolean
+}
+
+type Mode = 'solid' | 'wire' | 'xray'
+type Grip = 'top' | 'left' | 'right' | 'back' | 'front' | 'turn'
+const GRIPS: readonly Grip[] = ['top', 'left', 'right', 'back', 'front', 'turn']
+const GRIP_LABEL: Record<Grip, string> = {
+  top: 'Drag to change the height',
+  left: 'Drag the left side',
+  right: 'Drag the right side',
+  back: 'Drag the back side',
+  front: 'Drag the front side',
+  turn: 'Drag to turn (hold Shift for 15° steps)',
+}
+const TOOLS = [
+  { id: 'select', label: 'Select and move', Icon: MousePointer2 },
+  { id: 'rectangle', label: 'Add a box', Icon: Square },
+  { id: 'ellipse', label: 'Add a cylinder', Icon: Circle },
+  { id: 'diamond', label: 'Add a prism', Icon: Diamond },
+] as const
+/** Fills offered in 3D: the canvas's own pastel palette. */
+const COLORS = ['transparent', '#ffc9c9', '#ffec99', '#b2f2bb', '#a5d8ff', '#d0bfff', '#e9ecef']
+const MODE_KEY = 'boardwright-3d-mode'
 
 interface Stage {
   renderer: THREE.WebGLRenderer
@@ -17,9 +56,38 @@ interface Stage {
   content: THREE.Group | null
   floor: THREE.GridHelper | null
   draw: () => void
-  /** Runs after every draw, to keep the resize handles on the model. */
+  /** Runs after every draw, to keep the grips on the model. */
   afterDraw: () => void
   frame: (from?: 'corner' | 'top') => void
+}
+
+const centreOf = (s: Solid) => ({ x: s.footprint.x + s.footprint.width / 2, y: s.footprint.y + s.footprint.height / 2 })
+const find = (root: THREE.Object3D, key: 'solid' | 'labelOf', id: string) => {
+  let found: THREE.Object3D | null = null
+  root.traverse((o) => o.userData[key] === id && (found = o))
+  return found as THREE.Object3D | null
+}
+
+/** Shows a solid as it would be after an edit, by reshaping the object already on screen. */
+function preview(root: THREE.Object3D, from: Solid, to: Solid) {
+  const mesh = find(root, 'solid', from.id), label = find(root, 'labelOf', from.id)
+  const c0 = centreOf(from), c1 = centreOf(to)
+  const top = to.lift + Math.max(to.height, 0.5)
+  if (mesh) {
+    // Undo the old turn, stretch along the shape's own sides, then turn and place it anew.
+    mesh.matrixAutoUpdate = false
+    mesh.matrix
+      .makeTranslation(c1.x, to.lift, c1.y)
+      .multiply(new THREE.Matrix4().makeRotationY(-to.angle))
+      .multiply(new THREE.Matrix4().makeScale(to.footprint.width / from.footprint.width, Math.max(to.height, 0.5) / Math.max(from.height, 0.5), to.footprint.height / from.footprint.height))
+      .multiply(new THREE.Matrix4().makeRotationY(from.angle))
+      .multiply(new THREE.Matrix4().makeTranslation(-c0.x, 0, -c0.y))
+    mesh.matrixWorldNeedsUpdate = true
+  }
+  if (label) {
+    label.position.set(c1.x, top + 0.4, c1.y)
+    label.rotation.y = -to.angle
+  }
 }
 
 export default function Scene3D(props: {
@@ -27,38 +95,46 @@ export default function Scene3D(props: {
   /** Changes whenever the drawing does. */
   version: number
   theme: Theme
-  onEdit: (id: string, solid: SolidProps | null) => void
-  /** Changes a shape's width and depth (its box on the canvas). */
-  onResize: (id: string, box: Footprint) => void
-  /** Slides a shape across the ground. */
-  onMove: (id: string, dx: number, dy: number) => void
+  layers: Layer[]
+  onLayers: (layers: Layer[]) => void
+  onChange: (id: string, change: SolidChange) => void
   /** Adds a shape to the drawing, centred on a point of the canvas, and returns its id. */
-  onCreate: (kind: NewKind, x: number, y: number) => string | null
-  onDelete: (id: string) => void
-  onColor: (id: string, color: string) => void
+  onCreate: (kind: NewKind, x: number, y: number, layer: string) => string | null
+  onDelete: (ids: string[]) => void
+  /** Replaces two solids with their union, overlap or difference. Returns the new shapes' ids. */
+  onCombine: (a: string, b: string, op: BooleanOp) => string[] | null
 }) {
   const host = useRef<HTMLDivElement>(null)
   const stage = useRef<Stage | null>(null)
   const [failed, setFailed] = useState(false)
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string[]>([])
   const [tool, setTool] = useState<'select' | NewKind>('select')
-  // The stage's event handlers are set up once; they read the latest values from here.
-  const now = useRef({ tool, selected, props })
-  now.current = { tool, selected, props }
+  const [mode, setMode] = useState<Mode>(() => (localStorage.getItem(MODE_KEY) as Mode) || 'solid')
   const [fontsReady, setFontsReady] = useState(false)
   /** The model's width, height and depth, for pointing the camera at all of it. */
   const extent = useRef<[number, number, number]>([400, 40, 400])
+  /** Where the middle of the model is now, on the stage. It moves as the model is edited. */
+  const middle = useRef(new THREE.Vector3())
   /** Whether the camera has been pointed at the model yet, on the current stage. */
   const framed = useRef(false)
   const origin = useRef<{ x: number; y: number } | null>(null)
-  const handles = useRef(new Map<Grip, HTMLButtonElement>())
-  /** The selected solid as it is right now, mid-drag included. */
+  const grips = useRef(new Map<Grip, HTMLButtonElement>())
+  /** The one selected solid as it is right now, mid-drag included. */
   const live = useRef<Solid | null>(null)
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const model = useMemo(() => buildModel(props.getElements()), [props.version])
-  const solid = model.solids.find((s) => s.id === selected)
+  const model = useMemo(() => {
+    const all = buildModel(props.getElements())
+    const off = new Set(props.layers.filter((l) => !l.visible).map((l) => l.id))
+    return { ...all, everySolid: all.solids, solids: all.solids.filter((s) => !off.has(s.layer)) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.version, props.layers])
+  const picked = selected.map((id) => model.solids.find((s) => s.id === id)).filter((s) => !!s)
+  const solid = picked.length === 1 ? picked[0] : undefined
   live.current = solid ?? null
+
+  // The stage's event handlers are set up once; they read the latest values from here.
+  const now = useRef({ tool, props })
+  now.current = { tool, props }
 
   useEffect(() => void loadCanvasFonts().then(() => setFontsReady(true)), [])
 
@@ -76,7 +152,7 @@ export default function Scene3D(props: {
     framed.current = false
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
     el.append(renderer.domElement)
-    renderer.domElement.setAttribute('aria-label', '3D model. Drag to turn, scroll to zoom, right-drag to move.')
+    renderer.domElement.setAttribute('aria-label', '3D model. Drag to turn, scroll to zoom, right-drag to pan.')
 
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(35, 1, 1, 20000)
@@ -108,19 +184,20 @@ export default function Scene3D(props: {
       }
       // Back the camera off along its line of sight until every corner of the model's box is in view.
       const [w, tall, depth] = extent.current
-      const corners = [-1, 1].flatMap((x) => [0, 1].flatMap((y) => [-1, 1].map((z) => new THREE.Vector3((x * w) / 2, y * tall, (z * depth) / 2))))
+      const m = middle.current
+      const corners = [-1, 1].flatMap((x) => [0, 1].flatMap((y) => [-1, 1].map((z) => new THREE.Vector3(m.x + (x * w) / 2, y * tall, m.z + (z * depth) / 2))))
       const dir = from === 'top' ? new THREE.Vector3(0, 1, 0.001) : new THREE.Vector3(0.75, 0.8, 0.95)
       dir.normalize()
-      controls.target.set(0, 0, 0)
+      controls.target.copy(m)
       let d = Math.max(w, depth, tall, 100) * 2
       for (let i = 0; i < 5; i++) {
-        camera.position.copy(dir).multiplyScalar(d)
-        camera.lookAt(0, 0, 0)
+        camera.position.copy(m).addScaledVector(dir, d)
+        camera.lookAt(m)
         camera.updateMatrixWorld()
         const reach = Math.max(...corners.map((c) => c.clone().project(camera)).map((c) => Math.max(Math.abs(c.x), Math.abs(c.y))))
         d *= Math.max(0.2, reach) / 0.78
       }
-      camera.position.copy(dir).multiplyScalar(d)
+      camera.position.copy(m).addScaledVector(dir, d)
       controls.update()
       draw()
     }
@@ -148,32 +225,26 @@ export default function Scene3D(props: {
     const onDown = (e: PointerEvent) => {
       if (e.target !== renderer.domElement) return
       down = [e.clientX, e.clientY]
-      const hit = e.button === 0 && now.current.tool === 'select' ? solidAt(e) : undefined
+      const hit = e.button === 0 && !e.shiftKey && now.current.tool === 'select' ? solidAt(e) : undefined
       const start = live.current
-      if (!hit || !start || hit.object.userData.solid !== start.id) return
+      const root = stage.current?.content
+      if (!hit || !start || !root || hit.object.userData.solid !== start.id) return
       e.stopPropagation()
-      const mesh = hit.object
-      const label = stage.current?.content && findLabel(stage.current.content, start.id)
       const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), hit.point)
-      const home = mesh.position.clone(), labelHome = label?.position.clone()
-      let moved = new THREE.Vector3()
       const move = (ev: PointerEvent) => {
         const p = rayAt(ev).ray.intersectPlane(plane, new THREE.Vector3())
         if (!p) return
-        moved = p.sub(hit.point).setY(0)
-        mesh.position.copy(home).add(moved)
-        if (label && labelHome) label.position.copy(labelHome).add(moved)
-        live.current = {
-          ...start,
-          outline: start.outline.map(([x, y]) => [x + moved.x, y + moved.z]),
-          footprint: start.footprint && { ...start.footprint, x: start.footprint.x + moved.x, y: start.footprint.y + moved.z },
-        }
+        const d = p.sub(hit.point)
+        live.current = { ...start, footprint: { ...start.footprint, x: start.footprint.x + d.x, y: start.footprint.y + d.z } }
+        preview(root, start, live.current)
         draw()
       }
       const done = () => {
         window.removeEventListener('pointermove', move)
         window.removeEventListener('pointerup', done)
-        if (moved.length() > 1) now.current.props.onMove(start.id, moved.x, moved.z)
+        const end = live.current
+        if (end && end !== start && Math.hypot(end.footprint.x - start.footprint.x, end.footprint.y - start.footprint.y) > 1)
+          now.current.props.onChange(start.id, { placement: { ...end.footprint, angle: end.angle } })
       }
       window.addEventListener('pointermove', move)
       window.addEventListener('pointerup', done)
@@ -186,12 +257,16 @@ export default function Scene3D(props: {
         const p = rayAt(e).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3())
         if (!p) return
         origin.current ??= { x: 0, y: 0 }
-        setSelected(props.onCreate(tool, p.x + origin.current.x, p.z + origin.current.y))
+        const layer = props.layers.find((l) => l.visible)?.id ?? BASE_LAYER
+        const id = props.onCreate(tool, p.x + origin.current.x, p.z + origin.current.y, layer)
+        setSelected(id ? [id] : [])
         setTool('select')
         return
       }
-      const hit = solidAt(e)
-      setSelected(hit ? (hit.object.userData.solid as string) : null)
+      const id = solidAt(e)?.object.userData.solid as string | undefined
+      // Shift adds to, or takes from, what is already selected.
+      if (e.shiftKey) setSelected((cur) => (!id ? cur : cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
+      else setSelected(id ? [id] : [])
     }
     el.addEventListener('pointerdown', onDown, true)
     el.addEventListener('pointerup', onUp)
@@ -209,7 +284,7 @@ export default function Scene3D(props: {
     }
   }, [])
 
-  // The model: rebuilt whenever the drawing, the theme or the selection changes.
+  // The model: rebuilt whenever the drawing, the theme, the selection or the display mode changes.
   useEffect(() => {
     const st = stage.current
     if (!st) return
@@ -223,15 +298,24 @@ export default function Scene3D(props: {
     }
     const { theme } = props
     st.scene.background = new THREE.Color(theme.canvas)
-    // The first drawing seen sets the centre, so the model stays put while it is resized.
+    // The first drawing seen sets the centre, so the model stays put while it is edited.
     if (!origin.current && model.bounds.width + model.bounds.height > 0)
       origin.current = { x: model.bounds.x + model.bounds.width / 2, y: model.bounds.y + model.bounds.height / 2 }
     st.content = buildGroup(model, { dark: theme.dark, blank: theme.dark ? theme.raised : '#ffffff' }, origin.current ?? undefined)
     st.content.traverse((o) => {
-      if (o.userData.solid !== selected) return
+      if (!o.userData.solid) return
       const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial
-      m.emissive = new THREE.Color(theme.accent)
-      m.emissiveIntensity = 0.35
+      if (selected.includes(o.userData.solid)) {
+        m.emissive = new THREE.Color(theme.accent)
+        m.emissiveIntensity = 0.35
+      }
+      // Wireframe keeps only the edges; x-ray makes every solid see-through.
+      if (mode === 'wire') m.visible = false
+      if (mode === 'xray') {
+        m.transparent = true
+        m.opacity = Math.min(m.opacity, 0.28)
+        m.depthWrite = false
+      }
     })
     st.scene.add(st.content)
 
@@ -239,11 +323,14 @@ export default function Scene3D(props: {
     // An empty drawing still needs a sensible patch of ground to look at.
     const blank = !(model.solids.length + model.paths.length + model.labels.length)
     extent.current = blank ? [700, 0, 450] : [Math.max(model.bounds.width, 40), tallest, Math.max(model.bounds.height, 40)]
+    const o = origin.current ?? { x: 0, y: 0 }
+    if (blank) middle.current.set(0, 0, 0)
+    else middle.current.set(model.bounds.x + model.bounds.width / 2 - o.x, 0, model.bounds.y + model.bounds.height / 2 - o.y)
     const span = Math.max(400, Math.ceil((Math.max(model.bounds.width, model.bounds.height) * 1.6) / 200) * 200)
     st.floor = new THREE.GridHelper(span, span / 40, theme.border, theme.border)
     ;(st.floor.material as THREE.Material).transparent = true
     ;(st.floor.material as THREE.Material).opacity = 0.55
-    st.floor.position.y = -0.2
+    st.floor.position.set(Math.round(middle.current.x / 40) * 40, -0.2, Math.round(middle.current.z / 40) * 40)
     st.scene.add(st.floor)
 
     if (!framed.current) {
@@ -252,21 +339,23 @@ export default function Scene3D(props: {
     }
     st.draw()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, props.theme, selected, fontsReady, failed])
+  }, [model, props.theme, selected.join(), mode, fontsReady, failed])
 
-  /** Where a grip sits: the middle of the top face, or the middle of a side. */
+  /** Where a grip sits on a solid, turned with it. */
   const gripPoint = (s: Solid, grip: Grip) => {
     const o = origin.current ?? { x: 0, y: 0 }
-    const xs = s.outline.map((p) => p[0]), ys = s.outline.map((p) => p[1])
-    const b = s.footprint ?? { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }
-    const mid = s.lift + s.height / 2
-    const [x, y, z] =
-      grip === 'top' ? [b.x + b.width / 2, s.lift + s.height, b.y + b.height / 2]
-      : grip === 'left' ? [b.x, mid, b.y + b.height / 2]
-      : grip === 'right' ? [b.x + b.width, mid, b.y + b.height / 2]
-      : grip === 'back' ? [b.x + b.width / 2, mid, b.y]
-      : [b.x + b.width / 2, mid, b.y + b.height]
-    return new THREE.Vector3(x - o.x, y, z - o.y)
+    const c = centreOf(s)
+    const { width: w, height: h } = s.footprint
+    const top = s.lift + s.height, mid = s.lift + s.height / 2
+    const [lx, lz, y] =
+      grip === 'top' ? [0, 0, top]
+      : grip === 'left' ? [-w / 2, 0, mid]
+      : grip === 'right' ? [w / 2, 0, mid]
+      : grip === 'back' ? [0, -h / 2, mid]
+      : grip === 'front' ? [0, h / 2, mid]
+      : [0, -h / 2 - 34, top]
+    const cos = Math.cos(s.angle), sin = Math.sin(s.angle)
+    return new THREE.Vector3(c.x + lx * cos - lz * sin - o.x, y, c.y + lx * sin + lz * cos - o.y)
   }
 
   // Keep the grips (plain buttons over the picture) on the model as the camera moves.
@@ -276,7 +365,7 @@ export default function Scene3D(props: {
     st.afterDraw = () => {
       const s = live.current
       const w = st.renderer.domElement.clientWidth, h = st.renderer.domElement.clientHeight
-      for (const [grip, el] of handles.current) {
+      for (const [grip, el] of grips.current) {
         if (!s) continue
         const p = gripPoint(s, grip).project(st.camera)
         el.style.visibility = p.z < 1 ? 'visible' : 'hidden'
@@ -289,14 +378,13 @@ export default function Scene3D(props: {
   const startDrag = (grip: Grip, e: React.PointerEvent<HTMLButtonElement>) => {
     const st = stage.current
     const start = live.current
-    if (!st || !start || e.button !== 0) return
+    const root = st?.content
+    if (!st || !start || !root || e.button !== 0) return
     e.preventDefault()
     const el = e.currentTarget
     el.setPointerCapture(e.pointerId)
-    const mesh = st.content && findSolid(st.content, start.id)
-    const label = st.content && findLabel(st.content, start.id)
     const anchor = gripPoint(start, grip)
-    // Height is dragged in an upright plane facing the camera; sides are dragged along the ground.
+    // Height is dragged in an upright plane facing the camera; everything else along the ground.
     const facing = st.camera.getWorldDirection(new THREE.Vector3()).setY(0)
     const plane =
       grip === 'top'
@@ -311,38 +399,34 @@ export default function Scene3D(props: {
     const from = at(e)
     if (!from) return
     const f0 = start.footprint
+    const c0 = centreOf(start), o = origin.current ?? { x: 0, y: 0 }
+    const cos = Math.cos(start.angle), sin = Math.sin(start.angle)
+    const bearing = (p: THREE.Vector3) => Math.atan2(p.z + o.y - c0.y, p.x + o.x - c0.x)
 
     const move = (ev: PointerEvent) => {
       const p = at(ev)
       if (!p) return
-      const d = p.sub(from)
-      let next: Solid = start
-      if (grip === 'top') next = { ...start, height: Math.round(Math.min(MAX_HEIGHT, Math.max(0, start.height + d.y))) }
-      else if (f0) {
-        const f = { ...f0 }
-        if (grip === 'left') { f.width = Math.max(MIN_SIDE, f0.width - d.x); f.x = f0.x + f0.width - f.width }
-        if (grip === 'right') f.width = Math.max(MIN_SIDE, f0.width + d.x)
-        if (grip === 'back') { f.height = Math.max(MIN_SIDE, f0.height - d.z); f.y = f0.y + f0.height - f.height }
-        if (grip === 'front') f.height = Math.max(MIN_SIDE, f0.height + d.z)
-        next = { ...start, footprint: f }
+      let next: Solid
+      if (grip === 'top') next = { ...start, height: Math.round(Math.min(MAX_HEIGHT, Math.max(0, start.height + p.y - from.y))) }
+      else if (grip === 'turn') {
+        let angle = start.angle + bearing(p) - bearing(from)
+        if (ev.shiftKey) angle = Math.round(angle / (Math.PI / 12)) * (Math.PI / 12)
+        next = { ...start, angle }
+      } else {
+        // How far the pointer went along the shape's own width and depth.
+        const d = p.sub(from)
+        const along = d.x * cos + d.z * sin, across = -d.x * sin + d.z * cos
+        const sign = grip === 'left' || grip === 'back' ? -1 : 1
+        const wide = grip === 'left' || grip === 'right'
+        const size = Math.max(MIN_SIDE, (wide ? f0.width : f0.height) + sign * (wide ? along : across))
+        // The opposite side stays put, so the centre moves by half the change.
+        const shift = (sign * (size - (wide ? f0.width : f0.height))) / 2
+        const cx = c0.x + (wide ? cos : -sin) * shift, cy = c0.y + (wide ? sin : cos) * shift
+        const width = wide ? size : f0.width, height = wide ? f0.height : size
+        next = { ...start, footprint: { x: cx - width / 2, y: cy - height / 2, width, height } }
       }
       live.current = next
-      // Show the change by stretching the existing solid; the real edit is made on release.
-      if (mesh) {
-        mesh.scale.y = Math.max(next.height, 0.5) / Math.max(start.height, 0.5)
-        if (f0 && next.footprint) {
-          const sx = next.footprint.width / f0.width, sz = next.footprint.height / f0.height
-          mesh.scale.x = sx
-          mesh.scale.z = sz
-          mesh.position.x = next.footprint.x - f0.x * sx
-          mesh.position.z = next.footprint.y - f0.y * sz
-        }
-      }
-      if (label && next.footprint) {
-        label.position.x = next.footprint.x + next.footprint.width / 2
-        label.position.z = next.footprint.y + next.footprint.height / 2
-      }
-      if (label) label.position.y = next.lift + Math.max(next.height, 0.5) + 0.4
+      preview(root, start, next)
       st.draw()
     }
     const done = () => {
@@ -351,23 +435,25 @@ export default function Scene3D(props: {
       el.removeEventListener('pointercancel', done)
       const end = live.current
       if (!end || end === start) return
-      if (grip === 'top') props.onEdit(start.id, { height: end.height, lift: start.lift })
-      else if (end.footprint) props.onResize(start.id, end.footprint)
+      if (grip === 'top') props.onChange(start.id, { height: end.height, lift: start.lift })
+      else props.onChange(start.id, { placement: { ...end.footprint, angle: end.angle } })
     }
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', done)
     el.addEventListener('pointercancel', done)
   }
 
+  const remove = () => {
+    if (picked.length) props.onDelete(picked.map((s) => s.id))
+    setSelected([])
+  }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('input, textarea, [contenteditable], dialog')) return
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selected) {
-        props.onDelete(selected)
-        setSelected(null)
-      } else if (e.key === 'Escape') {
+      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], dialog')) return
+      if (e.key === 'Delete' || e.key === 'Backspace') remove()
+      else if (e.key === 'Escape') {
         if (tool !== 'select') setTool('select')
-        else setSelected(null)
+        else setSelected([])
       }
     }
     window.addEventListener('keydown', onKey)
@@ -381,41 +467,58 @@ export default function Scene3D(props: {
       </div>
     )
 
-  const empty = !model.solids.length
-  const edit = (patch: SolidProps) => solid && props.onEdit(solid.id, { height: solid.height, lift: solid.lift, ...patch })
+  const empty = !model.everySolid.length
+  const change = (c: SolidChange) => solid && props.onChange(solid.id, c)
+  const placement = (patch: Partial<Placement>) => solid && change({ placement: { ...solid.footprint, angle: solid.angle, ...patch } })
+  /** Grows or shrinks the solid in every direction about its centre. */
+  const scaleBy = (k: number) => {
+    if (!solid || !(k > 0)) return
+    const c = centreOf(solid)
+    const width = Math.max(MIN_SIDE, solid.footprint.width * k), height = Math.max(MIN_SIDE, solid.footprint.height * k)
+    change({ placement: { x: c.x - width / 2, y: c.y - height / 2, width, height, angle: solid.angle }, height: Math.min(MAX_HEIGHT, solid.height * k), lift: solid.lift })
+  }
+  const combineAs = (op: BooleanOp) => {
+    const made = props.onCombine(picked[0].id, picked[1].id, op)
+    if (made) setSelected(made.slice(0, 1))
+  }
+  const degrees = solid ? Math.round((((solid.angle * 180) / Math.PI) % 360 + 360) % 360) : 0
+  const setLayers = (next: Layer[]) => {
+    props.onLayers(next)
+    // Something on a layer that was just switched off can no longer be selected.
+    const off = new Set(next.filter((l) => !l.visible).map((l) => l.id))
+    setSelected((cur) => cur.filter((id) => !off.has(model.everySolid.find((s) => s.id === id)?.layer ?? '')))
+  }
 
   return (
     <div className="three">
       <div className={`three-stage${tool === 'select' ? '' : ' placing'}`} ref={host}>
         {solid &&
-          (solid.footprint ? GRIPS : (['top'] as const)).map((grip) => (
+          GRIPS.map((grip) => (
             <button
               key={grip}
-              ref={(el) => void (el ? handles.current.set(grip, el) : handles.current.delete(grip))}
+              ref={(el) => void (el ? grips.current.set(grip, el) : grips.current.delete(grip))}
               className={`grip grip-${grip}`}
-              aria-label={grip === 'top' ? 'Drag to change the height' : `Drag the ${grip} side`}
-              title={grip === 'top' ? 'Drag to change the height' : 'Drag to resize'}
+              aria-label={GRIP_LABEL[grip]}
+              title={GRIP_LABEL[grip]}
               onPointerDown={(e) => startDrag(grip, e)}
             />
           ))}
       </div>
       <div className="three-toolbar" role="toolbar" aria-label="3D tools">
         {TOOLS.map(({ id, label, Icon }) => (
-          <button key={id} className="icon-btn" aria-pressed={tool === id} aria-label={label} title={label} onClick={() => setTool(id)}>
+          <button key={id} className="icon-btn" aria-pressed={tool === id} aria-label={label}
+            title={label}
+            onClick={() => {
+              setTool(id)
+              // Grips would sit in the way of the click that places the new shape.
+              if (id !== 'select') setSelected([])
+            }}
+          >
             <Icon size={17} />
           </button>
         ))}
         <hr />
-        <button
-          className="icon-btn"
-          aria-label="Delete the selected shape"
-          title="Delete the selected shape (Delete)"
-          disabled={!solid}
-          onClick={() => {
-            if (solid) props.onDelete(solid.id)
-            setSelected(null)
-          }}
-        >
+        <button className="icon-btn" aria-label="Delete the selection" title="Delete the selection (Delete)" disabled={!picked.length} onClick={remove}>
           <Trash2 size={17} />
         </button>
       </div>
@@ -426,23 +529,37 @@ export default function Scene3D(props: {
         <button className="btn" onClick={() => stage.current?.frame('top')} title="Look straight down, like the canvas">
           <ScanEye size={15} /> Top
         </button>
+        <div className="segmented" role="group" aria-label="Display">
+          {(['solid', 'wire', 'xray'] as const).map((m) => (
+            <button
+              key={m}
+              aria-pressed={mode === m}
+              onClick={() => {
+                setMode(m)
+                localStorage.setItem(MODE_KEY, m)
+              }}
+            >
+              {m === 'solid' ? 'Solid' : m === 'wire' ? 'Wireframe' : 'X-ray'}
+            </button>
+          ))}
+        </div>
       </div>
+
       <aside className="three-panel" aria-label="3D options">
         {solid ? (
           <>
             <h3>
               <Box size={15} /> {solid.label?.text.replace(/\s+/g, ' ') || 'Shape'}
             </h3>
-            <Slider label="Height" value={solid.height} max={MAX_HEIGHT} onChange={(height) => edit({ height })} />
-            <Slider label="Lift off the ground" value={solid.lift} max={MAX_HEIGHT} onChange={(lift) => edit({ lift })} />
-            {solid.footprint ? (
-              <div className="pair">
-                <Size label="Width" value={solid.footprint.width} onChange={(width) => props.onResize(solid.id, { ...solid.footprint!, width })} />
-                <Size label="Depth" value={solid.footprint.height} onChange={(height) => props.onResize(solid.id, { ...solid.footprint!, height })} />
-              </div>
-            ) : (
-              <p className="note">Turned shapes and hand-drawn outlines keep their footprint here. Resize them on the canvas.</p>
-            )}
+            <Slider label="Height" value={solid.height} max={MAX_HEIGHT} onChange={(height) => change({ height, lift: solid.lift })} />
+            <Slider label="Lift off the ground" value={solid.lift} max={MAX_HEIGHT} onChange={(lift) => change({ height: solid.height, lift })} />
+            <div className="pair">
+              <Field label="Width" value={solid.footprint.width} min={MIN_SIDE} max={5000} onChange={(width) => placement({ width })} />
+              <Field label="Depth" value={solid.footprint.height} min={MIN_SIDE} max={5000} onChange={(height) => placement({ height })} />
+              <Field label="Turn (°)" value={degrees} min={0} max={359} onChange={(d) => placement({ angle: (d * Math.PI) / 180 })} />
+              <Scale onApply={scaleBy} />
+            </div>
+            <Slider label="Opacity (%)" value={solid.opacity * 100} min={10} max={100} step={5} onChange={(opacity) => change({ opacity })} />
             <div className="swatches" role="group" aria-label="Colour">
               {COLORS.map((c) => (
                 <button
@@ -451,76 +568,161 @@ export default function Scene3D(props: {
                   style={{ background: c === 'transparent' ? undefined : c }}
                   aria-label={c === 'transparent' ? 'No fill' : `Colour ${c}`}
                   aria-pressed={(solid.fill ?? 'transparent') === c}
-                  onClick={() => props.onColor(solid.id, c)}
+                  onClick={() => change({ color: c })}
                 />
               ))}
             </div>
-            <button className="btn small" disabled={!solid.custom} onClick={() => props.onEdit(solid.id, null)}>
-              Back to automatic
+            <label className="field">
+              <span>Layer</span>
+              <select value={props.layers.some((l) => l.id === solid.layer) ? solid.layer : BASE_LAYER} onChange={(e) => change({ layer: e.target.value })}>
+                {props.layers.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={solid.onCanvas} onChange={(e) => change({ onCanvas: e.target.checked })} />
+              <span>Show its top view on the canvas</span>
+            </label>
+            <button className="btn small" disabled={!solid.custom} onClick={() => change({ auto: true })}>
+              Automatic height
             </button>
           </>
+        ) : picked.length === 2 ? (
+          <>
+            <h3>
+              <Box size={15} /> 2 shapes
+            </h3>
+            <p className="note">Combine them into one shape. The first one you picked keeps its colour.</p>
+            <div className="stack">
+              <button className="btn" onClick={() => combineAs('union')}>Union: join both</button>
+              <button className="btn" onClick={() => combineAs('intersect')}>Intersection: keep the overlap</button>
+              <button className="btn" onClick={() => combineAs('subtract')}>Subtract: cut the second from the first</button>
+            </div>
+          </>
+        ) : picked.length > 2 ? (
+          <p className="note">{picked.length} shapes selected. Pick exactly two to combine them, or press Delete to remove them.</p>
         ) : (
           <p className="note">
             {tool !== 'select'
               ? 'Click on the ground to place the shape. Press Escape to cancel.'
               : empty
                 ? 'Pick a shape on the left and click the ground to place it, or draw on the canvas and come back.'
-                : 'Click a shape to select it: drag it to move it, drag its dots to resize it. Drag elsewhere to turn the model, scroll to zoom, right-drag to pan.'}
+                : 'Click a shape to select it: drag it to move it, drag its dots to resize or turn it. Shift-click a second shape to combine them. Drag elsewhere to turn the view, scroll to zoom, right-drag to pan.'}
           </p>
         )}
-        <p className="note">Shapes become solids, a shape around others becomes their base, arrows and text lie flat. Edit the drawing on the canvas.</p>
+
+        <section className="layers" aria-label="Layers">
+          <header>
+            <h3>Layers</h3>
+            <button
+              className="icon-btn"
+              aria-label="Add a layer"
+              title="Add a layer"
+              onClick={async () => {
+                const name = await promptDialog({ title: 'New layer', label: 'Name', initial: `Layer ${props.layers.length + 1}`, confirm: 'Add layer' })
+                if (name) setLayers([...props.layers, { id: crypto.randomUUID(), name, visible: true }])
+              }}
+            >
+              <Plus size={15} />
+            </button>
+          </header>
+          <ul>
+            {props.layers.map((l) => {
+              const count = model.everySolid.filter((s) => (props.layers.some((x) => x.id === s.layer) ? s.layer : BASE_LAYER) === l.id).length
+              return (
+                <li key={l.id}>
+                  <button
+                    className="icon-btn"
+                    aria-pressed={l.visible}
+                    aria-label={`${l.visible ? 'Hide' : 'Show'} ${l.name}`}
+                    title={l.visible ? 'Hide this layer' : 'Show this layer'}
+                    onClick={() => setLayers(props.layers.map((x) => (x.id === l.id ? { ...x, visible: !x.visible } : x)))}
+                  >
+                    {l.visible ? <Eye size={15} /> : <EyeOff size={15} />}
+                  </button>
+                  <button
+                    className="layer-name"
+                    title="Rename"
+                    onClick={async () => {
+                      const name = await promptDialog({ title: 'Rename layer', label: 'Name', initial: l.name, confirm: 'Rename' })
+                      if (name) setLayers(props.layers.map((x) => (x.id === l.id ? { ...x, name } : x)))
+                    }}
+                  >
+                    {l.name}
+                  </button>
+                  <span className="count">{count || ''}</span>
+                  {l.id !== BASE_LAYER && (
+                    <button
+                      className="icon-btn"
+                      aria-label={`Remove ${l.name}`}
+                      title={count ? 'Remove this layer; its shapes move to the first layer' : 'Remove this layer'}
+                      onClick={() => setLayers(props.layers.filter((x) => x.id !== l.id))}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
       </aside>
     </div>
   )
 }
 
-export type NewKind = 'rectangle' | 'ellipse' | 'diamond'
-const TOOLS = [
-  { id: 'select', label: 'Select and move', Icon: MousePointer2 },
-  { id: 'rectangle', label: 'Add a box', Icon: Square },
-  { id: 'ellipse', label: 'Add a cylinder', Icon: Circle },
-  { id: 'diamond', label: 'Add a prism', Icon: Diamond },
-] as const
-/** Fills offered in 3D: the canvas's own pastel palette. */
-const COLORS = ['transparent', '#ffc9c9', '#ffec99', '#b2f2bb', '#a5d8ff', '#d0bfff', '#e9ecef']
-
-type Grip = 'top' | 'left' | 'right' | 'back' | 'front'
-const GRIPS: readonly Grip[] = ['top', 'left', 'right', 'back', 'front']
-
-const findSolid = (root: THREE.Object3D, id: string) => {
-  let found: THREE.Object3D | null = null
-  root.traverse((o) => o.userData.solid === id && (found = o))
-  return found as THREE.Object3D | null
-}
-const findLabel = (root: THREE.Object3D, id: string) => {
-  let found: THREE.Object3D | null = null
-  root.traverse((o) => o.userData.labelOf === id && (found = o))
-  return found as THREE.Object3D | null
-}
-
-function Size(props: { label: string; value: number; onChange: (v: number) => void }) {
+function Field(props: { label: string; value: number; min: number; max: number; onChange: (v: number) => void }) {
   return (
     <label className="field">
       <span>{props.label}</span>
       <input
         type="number"
-        min={MIN_SIDE}
-        max={5000}
+        min={props.min}
+        max={props.max}
         value={Math.round(props.value)}
-        onChange={(e) => props.onChange(Math.min(5000, Math.max(MIN_SIDE, Number(e.target.value) || MIN_SIDE)))}
+        onChange={(e) => props.onChange(Math.min(props.max, Math.max(props.min, Number(e.target.value) || props.min)))}
       />
     </label>
   )
 }
 
-function Slider(props: { label: string; value: number; max: number; onChange: (v: number) => void }) {
+/** Scaling is relative, so it is typed and then applied, rather than tracked as a value. */
+function Scale({ onApply }: { onApply: (k: number) => void }) {
+  const [percent, setPercent] = useState('100')
+  const apply = () => {
+    const k = Number(percent) / 100
+    if (k > 0 && k !== 1) onApply(k)
+    setPercent('100')
+  }
+  return (
+    <label className="field">
+      <span>Scale (%)</span>
+      <input
+        type="number"
+        min={10}
+        max={1000}
+        value={percent}
+        title="Type a percentage and press Enter"
+        onChange={(e) => setPercent(e.target.value)}
+        onBlur={apply}
+        onKeyDown={(e) => e.key === 'Enter' && apply()}
+      />
+    </label>
+  )
+}
+
+function Slider(props: { label: string; value: number; min?: number; max: number; step?: number; onChange: (v: number) => void }) {
   const v = Math.round(props.value)
-  const set = (raw: string) => props.onChange(Math.min(props.max, Math.max(0, Number(raw) || 0)))
+  const min = props.min ?? 0
+  const set = (raw: string) => props.onChange(Math.min(props.max, Math.max(min, Number(raw) || min)))
   return (
     <label className="slider">
       <span>{props.label}</span>
-      <input type="range" min={0} max={props.max} step={2} value={v} onChange={(e) => set(e.target.value)} />
-      <input type="number" min={0} max={props.max} value={v} aria-label={`${props.label} (number)`} onChange={(e) => set(e.target.value)} />
+      <input type="range" min={min} max={props.max} step={props.step ?? 2} value={v} onChange={(e) => set(e.target.value)} />
+      <input type="number" min={min} max={props.max} value={v} aria-label={`${props.label} (number)`} onChange={(e) => set(e.target.value)} />
     </label>
   )
 }

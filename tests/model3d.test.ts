@@ -77,28 +77,35 @@ describe('3D model from a drawing', () => {
     expect(s.outline.map(([x, y]) => [Math.round(x) + 0, Math.round(y) + 0])).toEqual([[100, 0], [100, 100], [0, 100], [0, 0]])
   })
 
+  it('boxes an outline by all of its points, not by where it starts', () => {
+    const [s] = buildModel([el({ id: 'k', type: 'line', x: 50, y: 0, width: 100, height: 60, points: [[0, 0], [50, 30], [0, 60], [-50, 30], [0, 0]] })]).solids
+    expect(s.footprint).toEqual({ x: 0, y: 0, width: 100, height: 60 })
+  })
+
   it('copes with an empty drawing', () => {
     expect(buildModel([])).toEqual({ solids: [], paths: [], labels: [], bounds: { x: 0, y: 0, width: 0, height: 0 } })
   })
 })
 
-describe('resizing a shape from the 3D view', () => {
-  it('keeps the label centred and bound arrows attached', async () => {
-    const { resizeFootprint } = await import('../src/three/resize')
-    const out = resizeFootprint(
-      [
-        el({ id: 'box', type: 'rectangle', x: 0, y: 0, width: 100, height: 60 }),
-        el({ id: 'label', type: 'text', containerId: 'box', x: 30, y: 20, width: 40, height: 20 }),
-        // Leaves the right edge of the box, half-way down.
-        el({ id: 'out', type: 'arrow', x: 100, y: 30, width: 200, height: 0, points: [[0, 0], [200, 0]], startBinding: { elementId: 'box' }, endBinding: { elementId: 'other' } }),
-        // Arrives at the left edge of the box.
-        el({ id: 'in', type: 'arrow', x: -200, y: 30, width: 200, height: 0, points: [[0, 0], [200, 0]], startBinding: null, endBinding: { elementId: 'box' } }),
-        el({ id: 'far', type: 'rectangle', x: 500 }),
-      ],
-      'box',
-      { x: 0, y: 0, width: 200, height: 120 },
-    ) as any[]
-    const get = (id: string) => out.find((e) => e.id === id)
+describe('placing a shape from the 3D view', () => {
+  const scene = () => [
+    el({ id: 'box', type: 'rectangle', x: 0, y: 0, width: 100, height: 60 }),
+    el({ id: 'label', type: 'text', containerId: 'box', x: 30, y: 20, width: 40, height: 20 }),
+    // Leaves the right edge of the box, half-way down.
+    el({ id: 'out', type: 'arrow', x: 100, y: 30, width: 200, height: 0, points: [[0, 0], [200, 0]], startBinding: { elementId: 'box' }, endBinding: { elementId: 'other' } }),
+    // Arrives at the left edge of the box.
+    el({ id: 'in', type: 'arrow', x: -200, y: 30, width: 200, height: 0, points: [[0, 0], [200, 0]], startBinding: null, endBinding: { elementId: 'box' } }),
+    el({ id: 'far', type: 'rectangle', x: 500 }),
+  ]
+  const run = async (to: Record<string, number>) => {
+    const { place } = await import('../src/three/resize')
+    const out = place(scene(), 'box', { x: 0, y: 0, width: 100, height: 60, angle: 0, ...to }) as any[]
+    return (id: string) => out.find((e) => e.id === id)
+  }
+  const near = (got: number[][], want: number[][]) => got.flat().forEach((v, i) => expect(v).toBeCloseTo(want.flat()[i], 6))
+
+  it('resizing keeps the label centred and bound arrows attached', async () => {
+    const get = await run({ width: 200, height: 120 })
     expect(get('box')).toMatchObject({ x: 0, y: 0, width: 200, height: 120 })
     expect(get('label')).toMatchObject({ x: 80, y: 50 })
     // The start moved out with the right edge; the far end stayed where it was.
@@ -107,31 +114,77 @@ describe('resizing a shape from the 3D view', () => {
     expect(get('far')).toMatchObject({ x: 500, width: 100 })
   })
 
+  it('moving takes the label and the bound ends along', async () => {
+    const get = await run({ x: 50, y: -20 })
+    expect(get('box')).toMatchObject({ x: 50, y: -20, width: 100 })
+    expect(get('label')).toMatchObject({ x: 80, y: 0 })
+    expect(get('out')).toMatchObject({ x: 150, y: 10, points: [[0, 0], [150, 20]] })
+  })
+
+  it('turning swings the label and the bound ends about the centre', async () => {
+    const get = await run({ angle: Math.PI / 2 })
+    expect(get('box')).toMatchObject({ x: 0, y: 0, angle: Math.PI / 2 })
+    expect(get('label')).toMatchObject({ x: 30, y: 20, angle: Math.PI / 2 })
+    // The right edge's middle (100, 30) swings a quarter turn about (50, 30) to (50, 80).
+    near([[get('out').x, get('out').y]], [[50, 80]])
+    near(get('out').points, [[0, 0], [250, -50]])
+  })
+
+  it('stretches outlines made of points', async () => {
+    const { place } = await import('../src/three/resize')
+    const [tri] = place([el({ id: 't', type: 'line', width: 100, height: 60, points: [[0, 0], [100, 0], [50, 60], [0, 0]] })], 't', { x: 10, y: 10, width: 200, height: 30, angle: 0 }) as any[]
+    expect(tri).toMatchObject({ x: 10, y: 10, width: 200, height: 30, points: [[0, 0], [200, 0], [100, 30], [0, 0]] })
+    // An outline is placed by its first point, which need not be its top-left corner.
+    const [kite] = place([el({ id: 'k', type: 'line', x: 50, y: 0, width: 100, height: 60, points: [[0, 0], [50, 30], [0, 60], [-50, 30], [0, 0]] })], 'k', { x: 100, y: 100, width: 200, height: 60, angle: 0 }) as any[]
+    expect(kite).toMatchObject({ x: 200, y: 100, width: 200, height: 60, points: [[0, 0], [100, 30], [0, 60], [-100, 30], [0, 0]] })
+  })
+
   it('never makes a shape smaller than the minimum', async () => {
-    const { resizeFootprint, MIN_SIDE } = await import('../src/three/resize')
-    const [box] = resizeFootprint([el({ id: 'box', type: 'rectangle' })], 'box', { x: 0, y: 0, width: 1, height: -40 })
+    const { place, MIN_SIDE } = await import('../src/three/resize')
+    const [box] = place([el({ id: 'box', type: 'rectangle' })], 'box', { x: 0, y: 0, width: 1, height: -40, angle: 0 })
     expect(box).toMatchObject({ width: MIN_SIDE, height: MIN_SIDE })
   })
 })
 
-describe('moving a shape from the 3D view', () => {
-  it('takes its label and the bound ends of arrows along', async () => {
-    const { moveShape } = await import('../src/three/resize')
-    const out = moveShape(
-      [
-        el({ id: 'box', type: 'rectangle', x: 0, y: 0 }),
-        el({ id: 'label', type: 'text', containerId: 'box', x: 30, y: 20, width: 40, height: 20 }),
-        el({ id: 'out', type: 'arrow', x: 100, y: 30, width: 200, height: 0, points: [[0, 0], [200, 0]], startBinding: { elementId: 'box' }, endBinding: { elementId: 'other' } }),
-        el({ id: 'other', type: 'rectangle', x: 300 }),
-      ],
-      'box',
-      50,
-      -20,
-    ) as any[]
-    const get = (id: string) => out.find((e) => e.id === id)
-    expect(get('box')).toMatchObject({ x: 50, y: -20, width: 100 })
-    expect(get('label')).toMatchObject({ x: 80, y: 0 })
-    expect(get('out')).toMatchObject({ x: 150, y: 10, points: [[0, 0], [150, 20]] })
-    expect(get('other')).toMatchObject({ x: 300, y: 0 })
+describe('combining two solids', () => {
+  const solid = (id: string, x: number, o: Record<string, unknown> = {}) =>
+    buildModel([el({ id, type: 'rectangle', x, y: 0, width: 100, height: 100, ...o })]).solids[0]
+  const area = (pts: number[][]) => Math.abs(pts.reduce((sum, p, i) => sum + p[0] * pts[(i + 1) % pts.length][1] - pts[(i + 1) % pts.length][0] * p[1], 0)) / 2
+
+  it('joins, overlaps and cuts as seen from above', async () => {
+    const { combine } = await import('../src/three/boolean')
+    const a = solid('a', 0), b = solid('b', 60)
+    expect(area(combine(a, b, 'union')!.outlines[0])).toBeCloseTo(16000)
+    expect(area(combine(a, b, 'intersect')!.outlines[0])).toBeCloseTo(4000)
+    expect(area(combine(a, b, 'subtract')!.outlines[0])).toBeCloseTo(6000)
+    expect(combine(a, b, 'union')).toMatchObject({ height: 40, lift: 0, filledHoles: false })
+  })
+
+  it('works out the height that is left standing', async () => {
+    const { combine } = await import('../src/three/boolean')
+    const low = solid('a', 0, { customData: { solid: { height: 100, lift: 0 } } })
+    const high = solid('b', 60, { customData: { solid: { height: 100, lift: 60 } } })
+    expect(combine(low, high, 'union')).toMatchObject({ lift: 0, height: 160 })
+    expect(combine(low, high, 'intersect')).toMatchObject({ lift: 60, height: 40 })
+    expect(combine(low, high, 'subtract')).toMatchObject({ lift: 0, height: 100 })
+  })
+
+  it('reports when nothing is left, and when a hole had to be filled', async () => {
+    const { combine } = await import('../src/three/boolean')
+    expect(combine(solid('a', 0), solid('b', 500), 'intersect')).toBeNull()
+    expect(combine(solid('a', 0), solid('b', 0), 'subtract')).toBeNull()
+    // Stacked, not touching: they have nothing in common.
+    expect(combine(solid('a', 0), solid('b', 0, { customData: { solid: { lift: 200 } } }), 'intersect')).toBeNull()
+    const big = buildModel([el({ id: 'big', type: 'rectangle', width: 300, height: 300, customData: { solid: { height: 40 } } })]).solids[0]
+    const hole = buildModel([el({ id: 'h', type: 'rectangle', x: 100, y: 100, width: 50, height: 50 })]).solids[0]
+    expect(combine(big, hole, 'subtract')).toMatchObject({ filledHoles: true })
+  })
+})
+
+describe('layers and canvas visibility', () => {
+  it('reads the layer, and the real opacity of a shape kept off the canvas', () => {
+    const [s] = buildModel([el({ id: 'a', type: 'rectangle', opacity: 0, customData: { solid: { layer: 'L2', hidden: { opacity: 60, locked: false } } } })]).solids
+    expect(s).toMatchObject({ layer: 'L2', onCanvas: false, opacity: 0.6 })
+    expect(buildModel([el({ id: 'b', type: 'rectangle' })]).solids[0]).toMatchObject({ layer: 'base', onCanvas: true, opacity: 1 })
   })
 })

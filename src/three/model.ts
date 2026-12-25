@@ -31,8 +31,13 @@ export interface Solid {
   opacity: number
   /** Whether the height or lift was set by hand rather than worked out. */
   custom: boolean
-  /** The shape's box on the canvas, when its width and depth can be changed from the 3D view. */
-  footprint?: Footprint
+  /** The shape's own box on the canvas, before it is turned. */
+  footprint: Footprint
+  /** How far it is turned about its centre, in radians (clockwise seen from above). */
+  angle: number
+  layer: string
+  /** Whether its top view shows on the canvas. */
+  onCanvas: boolean
   label?: Label
 }
 
@@ -69,7 +74,21 @@ export const MAX_HEIGHT = 600
 export interface SolidProps {
   height?: number
   lift?: number
+  layer?: string
+  /**
+   * Set while the shape is kept off the canvas: it is made see-through and locked there,
+   * and this remembers how it looked.
+   */
+  hidden?: { opacity: number; locked: boolean }
 }
+
+export interface Layer {
+  id: string
+  name: string
+  visible: boolean
+}
+export const BASE_LAYER = 'base'
+export const defaultLayers = (): Layer[] => [{ id: BASE_LAYER, name: 'Layer 1', visible: true }]
 export const solidProps = (e: ExcalidrawElement): SolidProps => e.customData?.solid ?? {}
 
 const rotate = ([x, y]: Point, cx: number, cy: number, angle: number): Point => {
@@ -100,9 +119,22 @@ const thin = (pts: Point[], max: number) => {
   return Array.from({ length: max }, (_, i) => pts[Math.floor(i * step)])
 }
 
+/**
+ * A shape's own box on the canvas, before it is turned. Outlines are placed by their
+ * first point, so their box has to be worked out from all of them.
+ */
+export function boxOfElement(e: ExcalidrawElement): Footprint {
+  if (!('points' in e) || !e.points.length) return { x: e.x, y: e.y, width: e.width, height: e.height }
+  const xs = e.points.map((p) => p[0]), ys = e.points.map((p) => p[1])
+  const left = Math.min(...xs), top = Math.min(...ys)
+  return { x: e.x + left, y: e.y + top, width: Math.max(...xs) - left, height: Math.max(...ys) - top }
+}
+
 function outlineOf(e: ExcalidrawElement): Point[] | null {
-  const { x, y, width: w, height: h } = e
-  const cx = x + w / 2, cy = y + h / 2
+  const { x, y } = e
+  const b = boxOfElement(e)
+  const w = b.width, h = b.height
+  const cx = b.x + w / 2, cy = b.y + h / 2
   let pts: Point[] | null = null
   if (e.type === 'rectangle') {
     const r = e.roundness ? Math.min(w, h) * 0.2 : 0
@@ -185,10 +217,12 @@ export function buildModel(elements: readonly ExcalidrawElement[]): Model {
       lift: lift.get(e.id)!,
       fill: e.backgroundColor === 'transparent' ? null : e.backgroundColor,
       stroke: e.strokeColor,
-      opacity: e.opacity / 100,
+      opacity: (p.hidden?.opacity ?? e.opacity) / 100,
       custom: p.height !== undefined || p.lift !== undefined,
-      // Turned shapes and hand-drawn outlines keep their footprint; only their height changes in 3D.
-      footprint: !e.angle && (e.type === 'rectangle' || e.type === 'ellipse' || e.type === 'diamond') ? { x: e.x, y: e.y, width: e.width, height: e.height } : undefined,
+      footprint: boxOfElement(e),
+      angle: e.angle,
+      layer: p.layer ?? BASE_LAYER,
+      onCanvas: !p.hidden,
       label: text?.type === 'text' ? labelOf(text) : undefined,
     }
   })
@@ -202,7 +236,9 @@ export function buildModel(elements: readonly ExcalidrawElement[]): Model {
   for (const e of live) {
     if (shapeIds.has(e.id)) continue
     if (e.type === 'arrow' || e.type === 'line' || e.type === 'freedraw') {
-      const points = thin(e.points.map(([px, py]) => rotate([e.x + px, e.y + py], e.x + e.width / 2, e.y + e.height / 2, e.angle)), 200)
+      const b = boxOfElement(e)
+      const centre = { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+      const points = thin(e.points.map(([px, py]) => rotate([e.x + px, e.y + py], centre.x, centre.y, e.angle)), 200)
       if (points.length < 2) continue
       paths.push({
         id: e.id,

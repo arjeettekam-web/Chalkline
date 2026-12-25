@@ -432,7 +432,7 @@ test('the 3D view stands shapes up, edits their height and exports models', asyn
   await page.getByRole('spinbutton', { name: 'Height (number)' }).fill('150')
   await expect.poll(async () => (await stored(page)).contents[0].elements.filter((e: any) => e.customData?.solid?.height === 150).length).toBe(1)
 
-  await page.getByRole('button', { name: 'Back to automatic' }).click()
+  await page.getByRole('button', { name: 'Automatic height' }).click()
   await expect.poll(async () => (await stored(page)).contents[0].elements.filter((e: any) => e.customData?.solid).length).toBe(0)
 
   // Resize by dragging the grips on the model itself.
@@ -514,5 +514,105 @@ test('shapes can be made, moved, coloured and deleted in the 3D view', async ({ 
   // What was made in 3D is an ordinary shape on the canvas.
   await page.getByRole('button', { name: 'Canvas', exact: true }).click()
   await expect(canvas(page)).toBeVisible()
+  await expect(page.locator('.toast.error')).toHaveCount(0)
+})
+
+test('3D tools: turn, scale, opacity, layers, canvas visibility and combining', async ({ page }) => {
+  await newBlankFile(page)
+  await page.getByRole('button', { name: '3D', exact: true }).click()
+  const stage = page.locator('.three-stage canvas')
+  await expect(stage).toBeVisible()
+  const box = (await stage.boundingBox())!
+  const mid = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  const shapes = async () => (await stored(page)).contents[0].elements as any[]
+  const first = async () => (await shapes())[0]
+
+  await page.getByRole('button', { name: 'Add a box' }).click()
+  await page.mouse.click(mid.x, mid.y)
+  await expect.poll(async () => (await shapes()).length).toBe(1)
+
+  // Turn: by typing, then by dragging the turn grip.
+  await page.getByRole('spinbutton', { name: 'Turn (°)' }).fill('90')
+  await expect.poll(async () => (await first()).angle).toBeCloseTo(Math.PI / 2)
+  const grip = (await page.getByRole('button', { name: /^Drag to turn/ }).boundingBox())!
+  await page.mouse.move(grip.x + 8, grip.y + 8)
+  await page.mouse.down()
+  await page.mouse.move(grip.x + 90, grip.y + 50, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(async () => Math.abs((await first()).angle - Math.PI / 2)).toBeGreaterThan(0.02)
+
+  // A turned shape can still be resized, along its own sides.
+  await page.getByRole('spinbutton', { name: 'Turn (°)' }).fill('0')
+  await page.getByRole('spinbutton', { name: 'Width' }).fill('200')
+  await expect.poll(async () => (await first()).width).toBe(200)
+
+  // Scale: every dimension together, about the centre.
+  const before = await first()
+  await page.getByRole('spinbutton', { name: 'Scale (%)' }).fill('50')
+  await page.getByRole('spinbutton', { name: 'Scale (%)' }).press('Enter')
+  await expect.poll(async () => (await first()).width).toBe(100)
+  const half = await first()
+  expect([half.height, half.customData.solid.height]).toEqual([45, 20])
+  expect(half.x + half.width / 2).toBeCloseTo(before.x + before.width / 2)
+
+  // Opacity is the shape's own opacity, so the canvas shows it too.
+  await page.getByRole('spinbutton', { name: 'Opacity (%) (number)' }).fill('40')
+  await expect.poll(async () => (await first()).opacity).toBe(40)
+
+  // Off the canvas: invisible and locked there, but the model keeps its look.
+  await page.getByRole('checkbox', { name: 'Show its top view on the canvas' }).uncheck()
+  await expect.poll(async () => (await first()).opacity).toBe(0)
+  expect(await first()).toMatchObject({ locked: true, customData: { solid: { hidden: { opacity: 40, locked: false } } } })
+  await expect(page.getByRole('spinbutton', { name: 'Opacity (%) (number)' })).toHaveValue('40')
+  await page.getByRole('checkbox', { name: 'Show its top view on the canvas' }).check()
+  await expect.poll(async () => (await first()).opacity).toBe(40)
+  expect((await first()).locked).toBe(false)
+  expect((await first()).customData.solid.hidden).toBeUndefined()
+
+  // Combine: a second box overlapping the first, then keep only the overlap.
+  // Seen from the top, the grips mark the first box's sides on screen.
+  await page.getByRole('button', { name: 'Top' }).click()
+  // Let the view redraw, which is when the grips are moved.
+  await page.waitForTimeout(400)
+  const gripAt = async (name: string) => {
+    const g = (await page.getByRole('button', { name }).boundingBox())!
+    return { x: g.x + g.width / 2, y: g.y + g.height / 2 }
+  }
+  const [left, right] = [await gripAt('Drag the left side'), await gripAt('Drag the right side')]
+  await page.getByRole('button', { name: 'Add a box' }).click()
+  await page.mouse.click(right.x, right.y)
+  await expect.poll(async () => (await shapes()).length).toBe(2)
+  await page.keyboard.down('Shift')
+  await page.mouse.click(left.x + 20, left.y)
+  await page.keyboard.up('Shift')
+  await expect(page.getByRole('heading', { name: '2 shapes' })).toBeVisible()
+  const boxes = await shapes()
+  await page.getByRole('button', { name: /^Intersection/ }).click()
+  await expect.poll(async () => (await shapes()).map((e) => e.type)).toEqual(['line'])
+  const overlap = await first()
+  // The second box was centred on the first one's right edge, so half of each remains... of the narrower one.
+  expect(overlap.width).toBeLessThan(100)
+  expect(overlap.customData.solid.height).toBeGreaterThan(0)
+  // The piece sits inside both of the boxes it came from.
+  const leftEdge = overlap.x + Math.min(...overlap.points.map((p: number[]) => p[0]))
+  for (const b of boxes) expect(leftEdge).toBeGreaterThan(b.x - 0.01)
+
+  // Layers: put the shape on a new layer, switch the layer off, and it leaves the model.
+  await page.getByRole('button', { name: 'Add a layer' }).click()
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Roof')
+  await page.getByRole('button', { name: 'Add layer' }).click()
+  await page.locator('.three-panel select').selectOption({ label: 'Roof' })
+  await expect.poll(async () => (await stored(page)).contents[0].layers?.map((l: any) => l.name)).toEqual(['Layer 1', 'Roof'])
+  await expect.poll(async () => (await first()).customData.solid.layer).toBeTruthy()
+  await page.getByRole('button', { name: 'Hide Roof' }).click()
+  await expect(page.getByRole('spinbutton', { name: 'Width' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Show Roof' }).click()
+
+  // Display modes and a reload all leave a working view.
+  await page.getByRole('button', { name: 'Wireframe' }).click()
+  await page.getByRole('button', { name: 'X-ray' }).click()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'X-ray' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'Hide Roof' })).toBeVisible()
   await expect(page.locator('.toast.error')).toHaveCount(0)
 })

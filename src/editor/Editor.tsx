@@ -24,7 +24,10 @@ import { toast, toastError } from '../ui/toast'
 import { CodeDialog } from './CodeDialog'
 import { DocEditor, DocPreview, type DocHandle } from './DocEditor'
 import { mermaidToElements, seedToElements } from './mermaid'
-import { moveShape, resizeFootprint } from '../three/resize'
+import { combine, type BooleanOp } from '../three/boolean'
+import { buildModel, defaultLayers, type Layer, type SolidProps } from '../three/model'
+import { place } from '../three/resize'
+import type { SolidChange } from '../three/Scene3D'
 import { registerSave } from './saves'
 
 // three.js is only downloaded when someone opens the 3D view or exports a model.
@@ -97,6 +100,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
   const docRef = useRef<DocHandle>(null)
   const [grid, setGrid] = useState(content.grid)
   const [sceneVersion, setSceneVersion] = useState(0)
+  const [layers, setLayers] = useState<Layer[]>(() => content.layers ?? defaultLayers())
   const [optionsOpen, setOptionsOpen] = useState(() => localStorage.getItem('boardwright-options') !== 'closed')
   const toggleOptions = () =>
     setOptionsOpen((open) => {
@@ -119,6 +123,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
     saving: Promise.resolve(),
     view: content.view,
     viewport: content.viewport,
+    layers: content.layers,
     dark: theme.dark,
     themeBackground: canvasBackground(theme),
     /** The theme colour the canvas currently shows; anything else is the user's own choice. */
@@ -150,7 +155,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
     if (!s.dirty.size) return s.saving
     const dirty = new Set(s.dirty)
     s.dirty.clear()
-    const patch: Partial<FileContent> = { view: s.view, viewport: s.viewport }
+    const patch: Partial<FileContent> = { view: s.view, viewport: s.viewport, layers: s.layers }
     let newAssets: BinaryFileData[] = []
     let all: readonly ExcalidrawElement[] | undefined
     if (dirty.has('doc')) patch.doc = s.doc
@@ -478,66 +483,118 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
     try {
       const { toGlb, toStl } = await import('../three/export')
       const look = { dark: theme.dark, blank: theme.dark ? theme.raised : '#ffffff' }
-      download(format === 'glb' ? await toGlb(s.elements, look) : toStl(s.elements, look), fileName(title, format))
+      download(format === 'glb' ? await toGlb(s.elements, look, layers) : toStl(s.elements, look, layers), fileName(title, format))
     } catch (e) {
       toastError(e)
     }
   }
-  /** Height and lift live on the shape itself, so they travel with the drawing and can be undone. */
-  const editSolid = useCallback(
-    (elementId: string, solid: { height?: number; lift?: number } | null) => {
+
+  // ----- 3D edits -----
+  // Every edit made in the 3D view is an ordinary change to the drawing: it is saved,
+  // reaches other tabs and can be undone like anything drawn on the canvas.
+
+  const commit = useCallback(
+    (elements: readonly ExcalidrawElement[]) => api?.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY }),
+    [api],
+  )
+  const changeSolid = useCallback(
+    (id: string, c: SolidChange) => {
       if (!api) return
-      api.updateScene({
-        elements: api.getSceneElementsIncludingDeleted().map((e) => {
-          if (e.id !== elementId) return e
-          const { solid: _old, ...rest } = e.customData ?? {}
-          return newElementWith(e, { customData: solid ? { ...rest, solid } : rest })
+      let all: readonly ExcalidrawElement[] = api.getSceneElementsIncludingDeleted()
+      if (c.placement) all = place(all, id, c.placement, (e, patch) => newElementWith(e, patch))
+      commit(
+        all.map((e) => {
+          const label = e.type === 'text' && e.containerId === id
+          if (e.id !== id && !label) return e
+          const patch: Record<string, unknown> = {}
+          const data: Record<string, unknown> = { ...e.customData }
+          const solid: SolidProps = { ...(data.solid as SolidProps) }
+          if (e.id === id) {
+            if (c.height !== undefined) solid.height = c.height
+            if (c.lift !== undefined) solid.lift = c.lift
+            if (c.auto) {
+              delete solid.height
+              delete solid.lift
+            }
+            if (c.layer !== undefined) solid.layer = c.layer
+            if (c.color !== undefined) Object.assign(patch, { backgroundColor: c.color, fillStyle: 'solid' })
+            // While a shape is kept off the canvas its real opacity is remembered, not shown.
+            if (c.opacity !== undefined) {
+              if (solid.hidden) solid.hidden = { ...solid.hidden, opacity: c.opacity }
+              else patch.opacity = c.opacity
+            }
+          }
+          // Off the canvas means see-through and locked there, so it can be neither seen nor grabbed.
+          if (c.onCanvas === false && !solid.hidden) {
+            solid.hidden = { opacity: e.opacity, locked: e.locked }
+            Object.assign(patch, { opacity: 0, locked: true })
+          } else if (c.onCanvas === true && solid.hidden) {
+            Object.assign(patch, solid.hidden)
+            delete solid.hidden
+          }
+          if (Object.keys(solid).length) data.solid = solid
+          else delete data.solid
+          return newElementWith(e, { ...patch, customData: data })
         }),
-        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-      })
+      )
     },
-    [api],
+    [api, commit],
   )
-  const resizeSolid = useCallback(
-    (elementId: string, box: { x: number; y: number; width: number; height: number }) =>
-      api?.updateScene({
-        elements: resizeFootprint(api.getSceneElementsIncludingDeleted(), elementId, box, (e, patch) => newElementWith(e, patch)),
-        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-      }),
-    [api],
-  )
-  const moveSolid = useCallback(
-    (elementId: string, dx: number, dy: number) =>
-      api?.updateScene({
-        elements: moveShape(api.getSceneElementsIncludingDeleted(), elementId, dx, dy, (e, patch) => newElementWith(e, patch)),
-        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-      }),
-    [api],
-  )
+  const style3d = { fillStyle: 'solid', strokeColor: '#1e1e1e', strokeWidth: 2, roughness: 0, roundness: null } as const
   /** Shapes made in 3D are ordinary canvas shapes, so they show up and can be edited there too. */
   const createSolid = useCallback(
-    (kind: 'rectangle' | 'ellipse' | 'diamond', x: number, y: number) => {
+    (kind: 'rectangle' | 'ellipse' | 'diamond', x: number, y: number, layer: string) => {
       if (!api) return null
       const [w, h] = kind === 'rectangle' ? [140, 90] : [110, 110]
       const [shape] = convertToExcalidrawElements([
-        { type: kind, x: x - w / 2, y: y - h / 2, width: w, height: h, backgroundColor: '#a5d8ff', fillStyle: 'solid', strokeColor: '#1e1e1e', strokeWidth: 2, roughness: 0, roundness: null },
+        { type: kind, x: x - w / 2, y: y - h / 2, width: w, height: h, backgroundColor: '#a5d8ff', ...style3d, customData: { solid: { layer } } },
       ])
-      api.updateScene({ elements: [...api.getSceneElementsIncludingDeleted(), shape], captureUpdate: CaptureUpdateAction.IMMEDIATELY })
+      commit([...api.getSceneElementsIncludingDeleted(), shape])
       return shape.id
     },
-    [api],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [api, commit],
   )
-  const patchSolid = useCallback(
-    (patch: (e: ExcalidrawElement) => Record<string, unknown> | null) =>
-      api?.updateScene({
-        elements: api.getSceneElementsIncludingDeleted().map((e) => {
-          const p = patch(e)
-          return p ? newElementWith(e, p) : e
+  /** A shape goes together with the text written inside it. */
+  const without = (all: readonly ExcalidrawElement[], ids: string[]) =>
+    all.map((e) => (!e.isDeleted && (ids.includes(e.id) || ('containerId' in e && e.containerId && ids.includes(e.containerId))) ? newElementWith(e, { isDeleted: true }) : e))
+  const deleteSolids = useCallback((ids: string[]) => api && commit(without(api.getSceneElementsIncludingDeleted(), ids)), [api, commit])
+  const combineSolids = useCallback(
+    (aId: string, bId: string, op: BooleanOp) => {
+      if (!api) return null
+      const solids = buildModel(api.getSceneElements()).solids
+      const a = solids.find((x) => x.id === aId), b = solids.find((x) => x.id === bId)
+      const result = a && b && combine(a, b, op)
+      if (!a || !b || !result) {
+        toast(op === 'intersect' ? 'These two shapes do not overlap, so there is nothing to keep.' : 'Nothing would be left, so the shapes were not changed.')
+        return null
+      }
+      // Each piece becomes a closed outline on the canvas, standing as tall as the operation leaves it.
+      const made = convertToExcalidrawElements(
+        result.outlines.map((outline) => {
+          const xs = outline.map((p) => p[0]), ys = outline.map((p) => p[1])
+          const [x, y] = outline[0]
+          return {
+            type: 'line' as const, x, y,
+            points: [...outline, outline[0]].map(([px, py]) => [px - x, py - y]) as never,
+            width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys),
+            backgroundColor: a.fill ?? 'transparent', ...style3d, strokeColor: a.stroke, opacity: Math.round(a.opacity * 100),
+            customData: { solid: { height: result.height, lift: result.lift, layer: a.layer } },
+          }
         }),
-        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-      }),
-    [api],
+      )
+      commit([...without(api.getSceneElementsIncludingDeleted(), [aId, bId]), ...made])
+      if (result.filledHoles) toast('The result had a hole right through it, which was filled in: shapes here cannot have holes yet.')
+      return made.map((e) => e.id)
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [api, commit],
   )
+  const changeLayers = (next: Layer[]) => {
+    setLayers(next)
+    s.layers = next
+    touch('view')
+  }
   const noDrawing = !hasDrawing && 'The canvas is empty.'
   const noDoc = !doc.trim() && 'The document is empty.'
 
@@ -773,14 +830,16 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
 
       {!flat && (
         <Suspense fallback={<div className="loading">Loading 3D…</div>}>
-          <Scene3D getElements={() => s.elements} version={sceneVersion} theme={theme}
-            onEdit={editSolid}
-            onResize={resizeSolid}
-            onMove={moveSolid}
+          <Scene3D
+            getElements={() => s.elements}
+            version={sceneVersion}
+            theme={theme}
+            layers={layers}
+            onLayers={changeLayers}
+            onChange={changeSolid}
             onCreate={createSolid}
-            // A shape goes together with the text written inside it.
-            onDelete={(sid) => patchSolid((e) => (e.id === sid || ('containerId' in e && e.containerId === sid) ? { isDeleted: true } : null))}
-            onColor={(sid, color) => patchSolid((e) => (e.id === sid ? { backgroundColor: color, fillStyle: 'solid' } : null))}
+            onDelete={deleteSolids}
+            onCombine={combineSolids}
           />
         </Suspense>
       )}
