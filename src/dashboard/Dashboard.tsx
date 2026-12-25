@@ -4,7 +4,7 @@ import {
 } from 'lucide-react'
 import {
   Copy, Download, FileText, Folder as FolderIcon, FolderInput, FolderPlus, Files, MoreHorizontal, Pencil, Plus, RotateCcw,
-  Search, Star, Trash2, Upload, WifiOff,
+  CircleHelp, Search, Star, Trash2, Upload, WifiOff,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { openFile } from '../App'
@@ -83,8 +83,14 @@ function useOnline() {
 }
 
 function Thumb({ file }: { file: FileMeta }) {
-  const url = useMemo(() => (file.thumb ? URL.createObjectURL(file.thumb) : null), [file.thumb])
-  useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url])
+  // Made and released by the same effect, so the address in use is never one that was already released.
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    if (!file.thumb) return setUrl(null)
+    const made = URL.createObjectURL(file.thumb)
+    setUrl(made)
+    return () => URL.revokeObjectURL(made)
+  }, [file.thumb])
   if (url) return <img className="thumb-img" src={url} alt="" />
   if (file.excerpt) return <p className="thumb-text">{file.excerpt}</p>
   return <FileText className="thumb-empty" size={28} strokeWidth={1.5} />
@@ -275,6 +281,9 @@ export function Dashboard() {
           >
             <Download size={16} /> Back up everything
           </button>
+          <a className="btn ghost" href="./docs/" target="_blank" rel="noopener">
+            <CircleHelp size={16} /> Help and guide
+          </a>
           <ThemePicker withLabel />
         </div>
       </aside>

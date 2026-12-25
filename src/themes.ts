@@ -71,6 +71,17 @@ export function beforeDarkFilter(hex: string): string {
   )
 }
 
+/** The colour a drawing colour turns into on a dark canvas (the filter itself). */
+export function afterDarkFilter(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => 0.93 - 0.86 * (parseInt(hex.slice(i, i + 2), 16) / 255))
+  return (
+    '#' +
+    [-0.574 * r + 1.43 * g + 0.144 * b, 0.426 * r + 0.43 * g + 0.144 * b, 0.426 * r + 1.43 * g - 0.856 * b]
+      .map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0'))
+      .join('')
+  )
+}
+
 export const canvasBackground = (t: Theme) => (t.dark ? beforeDarkFilter(t.canvas) : t.canvas)
 
 // --- current theme ---

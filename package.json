@@ -1,6 +1,6 @@
 {
   "name": "boardwright",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Local-first whiteboard, docs and diagram-as-code for engineers and product managers. No backend, no login, works offline.",
   "license": "MIT",
   "private": true,
@@ -11,7 +11,8 @@
     "build": "npm run fonts && tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "guide:screenshots": "node scripts/guide-screenshots.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -30,14 +31,17 @@
     "lucide-react": "^1.96.0",
     "marked": "^18.4.4",
     "pele": "1.13.0",
+    "polyclip-ts": "^0.16.8",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/react": "^18.3.33",
     "@types/react-dom": "^18.3.7",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.4.0",
     "jsdom": "^29.1.1",
     "typescript": "^7.1.2",

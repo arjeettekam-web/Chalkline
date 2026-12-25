@@ -2,8 +2,9 @@ import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { BinaryFileData, LibraryItems } from '@excalidraw/excalidraw/types'
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types'
 import type { ExcalidrawElementSkeleton } from '@excalidraw/excalidraw/data/transform'
+import type { Layer } from '../three/model'
 
-export type View = 'doc' | 'split' | 'canvas'
+export type View = 'doc' | 'split' | 'canvas' | '3d'
 
 /** Small record for the dashboard, stored apart from the content so listing files stays fast. */
 export interface FileMeta {
@@ -37,6 +38,8 @@ export interface FileContent {
   view: View
   /** Where the canvas was last looking, so the file reopens at the same spot. */
   viewport?: { scrollX: number; scrollY: number; zoom: number }
+  /** Layers of the 3D model. Missing: one layer, switched on. */
+  layers?: Layer[]
   seed?: Seed
 }
 

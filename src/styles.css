@@ -27,6 +27,8 @@ h1, h2, p { margin: 0; }
 .btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
 .btn.danger { color: var(--danger); }
 .btn.ghost { border-color: transparent; background: none; justify-content: flex-start; }
+a.btn, a.icon-btn { text-decoration: none; color: inherit; }
+a.icon-btn { color: var(--muted); }
 .btn.small { height: 26px; padding: 0 9px; font-size: 12.5px; }
 .icon-btn { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: none; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 .icon-btn:hover { background: var(--raised); color: var(--text); }
@@ -181,6 +183,55 @@ select, input[type='search'], .field input { height: 34px; border: 1px solid var
 .code-preview .note { color: #5a6479; }
 .code-error { position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0; padding: 8px 10px; max-height: 45%; overflow: auto; border-radius: 6px; background: #fdecec; color: #8f1d27; font: 12px/1.45 var(--mono); white-space: pre-wrap; }
 
+/* ---------- 3D view ---------- */
+.view-3d .panes { display: none; }
+.three { flex: 1; min-height: 0; display: flex; position: relative; }
+.three-stage { flex: 1; min-width: 0; overflow: hidden; }
+.three-stage canvas { display: block; cursor: grab; }
+.three-stage canvas:active { cursor: grabbing; }
+.three-stage { position: relative; }
+/* Resize grips: dots laid over the picture, kept on the model by the 3D view. */
+.grip { position: absolute; left: -8px; top: -8px; width: 16px; height: 16px; padding: 0; border: 2px solid var(--surface); border-radius: 50%; background: var(--accent); box-shadow: 0 1px 4px rgb(0 0 0 / 0.4); cursor: ew-resize; touch-action: none; }
+.grip-top { cursor: ns-resize; }
+.grip-back, .grip-front { cursor: move; }
+/* No scaling here: it would also scale the offset that puts the grip on the model. */
+.grip:hover, .grip:active { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 35%, transparent), 0 1px 4px rgb(0 0 0 / 0.4); }
+.three-panel .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.three-panel .field input { width: 100%; height: 30px; }
+.three-stage.placing canvas { cursor: crosshair; }
+.grip-turn { border-radius: 4px; background: var(--surface); border-color: var(--accent); cursor: grab; }
+.three-tools { align-items: center; }
+.three-panel .stack { display: grid; gap: 8px; }
+.three-panel .stack .btn { justify-content: flex-start; height: auto; min-height: 34px; padding: 6px 12px; white-space: normal; text-align: left; }
+.three-panel select { width: 100%; height: 30px; }
+.check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; cursor: pointer; }
+.check input { margin-top: 3px; accent-color: var(--accent); }
+.layers { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); }
+.layers header { display: flex; align-items: center; justify-content: space-between; }
+.layers ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
+.layers li { display: flex; align-items: center; gap: 2px; }
+.layers .icon-btn[aria-pressed='false'] { opacity: 0.55; }
+.layer-name { flex: 1; min-width: 0; padding: 4px 6px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layer-name:hover { background: var(--raised); }
+.layers .count { color: var(--muted); font-size: 12px; padding-right: 4px; }
+.three-toolbar { position: absolute; left: 16px; top: 16px; display: grid; gap: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 2px 10px rgb(0 0 0 / 0.12); }
+.three-toolbar .icon-btn { width: 36px; height: 36px; border-radius: 8px; color: var(--text); }
+.three-toolbar .icon-btn[aria-pressed='true'] { background: var(--accent-soft); }
+.three-toolbar .icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.three-toolbar hr { width: 24px; margin: 2px auto; border: 0; border-top: 1px solid var(--border); }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.swatches button { width: 24px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.swatches button.none { background: linear-gradient(to top right, transparent 46%, var(--danger) 46% 54%, transparent 54%), var(--surface); }
+.swatches button[aria-pressed='true'] { box-shadow: var(--focus); }
+.three-tools { position: absolute; left: 16px; bottom: 16px; display: flex; gap: 8px; }
+.three-panel { width: 248px; flex: none; display: flex; flex-direction: column; gap: 14px; padding: 16px 14px; border-left: 1px solid var(--border); background: var(--surface); overflow: auto; }
+.three-panel h3 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.three-panel .btn { align-self: flex-start; }
+.slider { display: grid; grid-template-columns: 1fr 64px; gap: 6px 8px; align-items: center; }
+.slider span { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); }
+.slider input[type='range'] { width: 100%; accent-color: var(--accent); }
+.slider input[type='number'] { height: 30px; width: 100%; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); padding: 0 6px; }
+
 /* ---------- canvas chrome follows the app theme ---------- */
 .canvas-pane .excalidraw.excalidraw {
   --ui-font: var(--sans);
@@ -251,6 +302,9 @@ select, input[type='search'], .field input { height: 34px; border: 1px solid var
   .search { flex: 1; }
   .search input { width: 100%; }
   .wide-only, .save-state { display: none; }
+  .three { flex-direction: column; }
+  .three-panel { width: auto; max-height: 40%; border-left: 0; border-top: 1px solid var(--border); }
+  .three-tools { bottom: auto; top: 12px; left: 12px; }
   .title { flex: 1 1 40px; min-width: 40px; padding: 0 4px; }
   .topbar { gap: 5px; padding: 0 6px; }
   .topbar > .grow, .topbar > .menu-root:last-child { display: none; }

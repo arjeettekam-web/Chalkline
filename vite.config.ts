@@ -10,6 +10,8 @@ export default defineConfig({
     target: 'es2022',
     chunkSizeWarningLimit: 3000,
     rollupOptions: {
+      // Two pages: the app, and the user guide at /docs/.
+      input: { main: 'index.html', docs: 'docs/index.html' },
       output: {
         // Kept apart so the service worker can leave them out of the offline download.
         chunkFileNames: (chunk) =>
@@ -46,6 +48,8 @@ export default defineConfig({
         globIgnores: ['**/fonts/Xiaolai/**', '**/assets/locales/**'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         navigateFallback: 'index.html',
+        // The guide is its own page, not a route of the app.
+        navigateFallbackDenylist: [/\/docs\//],
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
