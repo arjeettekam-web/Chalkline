@@ -1,11 +1,11 @@
 import {
-  CaptureUpdateAction, Excalidraw, Footer, hashElementsVersion, MainMenu, newElementWith, reconcileElements, restoreElements,
+  CaptureUpdateAction, convertToExcalidrawElements, Excalidraw, Footer, hashElementsVersion, MainMenu, newElementWith, reconcileElements, restoreElements,
   useHandleLibrary, viewportCoordsToSceneCoords,
 } from '@excalidraw/excalidraw'
 import type { ExcalidrawElement, OrderedExcalidrawElement } from '@excalidraw/excalidraw/element/types'
 import type { AppState, BinaryFileData, BinaryFiles, ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from '@excalidraw/excalidraw/types'
 import { ArrowLeft, Braces, Check, ChevronLeft, ChevronRight, CircleAlert, Download, Eye, Grid3x3, LoaderCircle, Pencil, Upload } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { openDashboard } from '../App'
 import { addToLibrary, excerptOf } from '../dashboard/actions'
 import { thumbnail, toDrawio, toExcalidraw, toPng, toSvg, type SceneForExport } from '../formats/export'
@@ -24,7 +24,11 @@ import { toast, toastError } from '../ui/toast'
 import { CodeDialog } from './CodeDialog'
 import { DocEditor, DocPreview, type DocHandle } from './DocEditor'
 import { mermaidToElements, seedToElements } from './mermaid'
+import { moveShape, resizeFootprint } from '../three/resize'
 import { registerSave } from './saves'
+
+// three.js is only downloaded when someone opens the 3D view or exports a model.
+const Scene3D = lazy(() => import('../three/Scene3D'))
 
 type Loaded = { meta: FileMeta; content: FileContent; assets: BinaryFileData[] }
 type SaveState = 'saved' | 'saving' | { error: string }
@@ -92,6 +96,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
   const [split, setSplit] = useState(() => Number(localStorage.getItem('boardwright-split')) || 40)
   const docRef = useRef<DocHandle>(null)
   const [grid, setGrid] = useState(content.grid)
+  const [sceneVersion, setSceneVersion] = useState(0)
   const [optionsOpen, setOptionsOpen] = useState(() => localStorage.getItem('boardwright-options') !== 'closed')
   const toggleOptions = () =>
     setOptionsOpen((open) => {
@@ -249,6 +254,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
         s.background = bg
         s.grid = appState.gridModeEnabled
         setGrid(s.grid)
+        if (s.view === '3d') setSceneVersion(version)
         setHasDrawing(elements.some((e) => !e.isDeleted))
         touch('scene')
       }
@@ -365,6 +371,8 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
         // Matching the version first keeps this from being saved and sent back.
         if (!s.dirty.has('scene')) s.version = hashElementsVersion(merged)
         api.updateScene({ elements: merged, captureUpdate: CaptureUpdateAction.NEVER })
+        s.elements = merged
+        setSceneVersion((v) => v + 1)
         setHasDrawing(merged.some((e) => !e.isDeleted))
       }
     })
@@ -398,6 +406,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
   }
 
   const shownView: View = narrow && view === 'split' ? 'canvas' : view
+  const flat = shownView !== '3d'
   const changeView = (v: View) => {
     setView(v)
     s.view = v
@@ -414,7 +423,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
 
   const docked = paneWidth >= 960 && optionsOpen
   useEffect(() => {
-    if (shownView === 'doc') return
+    if (shownView === 'doc' || shownView === '3d') return
     // The canvas only re-measures itself on a window resize, so tell it when its pane changes size.
     window.dispatchEvent(new Event('resize'))
     api?.refresh()
@@ -465,6 +474,70 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
       toastError(e)
     }
   }
+  const exportModel = async (format: 'glb' | 'stl') => {
+    try {
+      const { toGlb, toStl } = await import('../three/export')
+      const look = { dark: theme.dark, blank: theme.dark ? theme.raised : '#ffffff' }
+      download(format === 'glb' ? await toGlb(s.elements, look) : toStl(s.elements, look), fileName(title, format))
+    } catch (e) {
+      toastError(e)
+    }
+  }
+  /** Height and lift live on the shape itself, so they travel with the drawing and can be undone. */
+  const editSolid = useCallback(
+    (elementId: string, solid: { height?: number; lift?: number } | null) => {
+      if (!api) return
+      api.updateScene({
+        elements: api.getSceneElementsIncludingDeleted().map((e) => {
+          if (e.id !== elementId) return e
+          const { solid: _old, ...rest } = e.customData ?? {}
+          return newElementWith(e, { customData: solid ? { ...rest, solid } : rest })
+        }),
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      })
+    },
+    [api],
+  )
+  const resizeSolid = useCallback(
+    (elementId: string, box: { x: number; y: number; width: number; height: number }) =>
+      api?.updateScene({
+        elements: resizeFootprint(api.getSceneElementsIncludingDeleted(), elementId, box, (e, patch) => newElementWith(e, patch)),
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      }),
+    [api],
+  )
+  const moveSolid = useCallback(
+    (elementId: string, dx: number, dy: number) =>
+      api?.updateScene({
+        elements: moveShape(api.getSceneElementsIncludingDeleted(), elementId, dx, dy, (e, patch) => newElementWith(e, patch)),
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      }),
+    [api],
+  )
+  /** Shapes made in 3D are ordinary canvas shapes, so they show up and can be edited there too. */
+  const createSolid = useCallback(
+    (kind: 'rectangle' | 'ellipse' | 'diamond', x: number, y: number) => {
+      if (!api) return null
+      const [w, h] = kind === 'rectangle' ? [140, 90] : [110, 110]
+      const [shape] = convertToExcalidrawElements([
+        { type: kind, x: x - w / 2, y: y - h / 2, width: w, height: h, backgroundColor: '#a5d8ff', fillStyle: 'solid', strokeColor: '#1e1e1e', strokeWidth: 2, roughness: 0, roundness: null },
+      ])
+      api.updateScene({ elements: [...api.getSceneElementsIncludingDeleted(), shape], captureUpdate: CaptureUpdateAction.IMMEDIATELY })
+      return shape.id
+    },
+    [api],
+  )
+  const patchSolid = useCallback(
+    (patch: (e: ExcalidrawElement) => Record<string, unknown> | null) =>
+      api?.updateScene({
+        elements: api.getSceneElementsIncludingDeleted().map((e) => {
+          const p = patch(e)
+          return p ? newElementWith(e, p) : e
+        }),
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      }),
+    [api],
+  )
   const noDrawing = !hasDrawing && 'The canvas is empty.'
   const noDoc = !doc.trim() && 'The document is empty.'
 
@@ -482,7 +555,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
       topLeft: old.length ? bounds(old) : undefined,
       remove: replace ? (e) => e.customData?.code?.id === replace : undefined,
     })
-    if (s.view === 'doc') changeView('split')
+    if (s.view === 'doc' || s.view === '3d') changeView('split')
   }
 
   return (
@@ -517,9 +590,9 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
         </span>
         <div className="grow" />
         <div className="segmented" role="group" aria-label="Layout">
-          {(narrow ? (['doc', 'canvas'] as const) : (['doc', 'split', 'canvas'] as const)).map((v) => (
+          {(narrow ? (['doc', 'canvas', '3d'] as const) : (['doc', 'split', 'canvas', '3d'] as const)).map((v) => (
             <button key={v} aria-pressed={shownView === v} onClick={() => changeView(v)}>
-              {v === 'doc' ? 'Document' : v === 'split' ? 'Both' : 'Canvas'}
+              {v === 'doc' ? 'Document' : v === 'split' ? 'Both' : v === 'canvas' ? 'Canvas' : '3D'}
             </button>
           ))}
         </div>
@@ -542,6 +615,9 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
             { label: 'draw.io', hint: '.drawio', disabled: noDrawing, onSelect: () => void exportAs((sc) => toDrawio(sc, title), 'drawio') },
             { label: 'PNG image', hint: '.png', disabled: noDrawing, onSelect: () => void exportAs((sc) => toPng(sc), 'png') },
             { label: 'SVG image', hint: '.svg', disabled: noDrawing, onSelect: () => void exportAs(toSvg, 'svg') },
+            '3D model',
+            { label: 'glTF', hint: '.glb', disabled: noDrawing, onSelect: () => void exportModel('glb') },
+            { label: 'STL', hint: '.stl', disabled: noDrawing, onSelect: () => void exportModel('stl') },
             'Document',
             { label: 'Markdown', hint: '.md', disabled: noDoc, onSelect: () => download(new Blob([s.doc], { type: 'text/markdown' }), fileName(title, 'md')) },
             null,
@@ -564,7 +640,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
       )}
 
       <div className="panes" style={{ '--split': `${split}%` } as React.CSSProperties}>
-        <section className="doc-pane" aria-label="Document" hidden={shownView === 'canvas'}>
+        <section className="doc-pane" aria-label="Document" hidden={shownView === 'canvas' || !flat}>
           <div className="doc-bar">
             <div className="segmented small" role="group" aria-label="Document mode">
               <button aria-pressed={docMode === 'write'} onClick={() => setDocMode('write')}>
@@ -633,7 +709,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
           }}
           onPointerLeave={(e) => delete e.currentTarget.dataset.glow}
           aria-label="Canvas"
-          hidden={shownView === 'doc'}
+          hidden={shownView === 'doc' || !flat}
           onDropCapture={(e) => {
             // Handle dropped files here so a dropped drawing is added, never swapped in.
             if (!e.dataTransfer.files.length || !api) return
@@ -694,6 +770,20 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
           </aside>
         </section>
       </div>
+
+      {!flat && (
+        <Suspense fallback={<div className="loading">Loading 3D…</div>}>
+          <Scene3D getElements={() => s.elements} version={sceneVersion} theme={theme}
+            onEdit={editSolid}
+            onResize={resizeSolid}
+            onMove={moveSolid}
+            onCreate={createSolid}
+            // A shape goes together with the text written inside it.
+            onDelete={(sid) => patchSolid((e) => (e.id === sid || ('containerId' in e && e.containerId === sid) ? { isDeleted: true } : null))}
+            onColor={(sid, color) => patchSolid((e) => (e.id === sid ? { backgroundColor: color, fillStyle: 'solid' } : null))}
+          />
+        </Suspense>
+      )}
 
       {codeDialog && <CodeDialog initial={codeDialog.code} onClose={() => setCodeDialog(null)} onApply={applyCode} />}
     </div>

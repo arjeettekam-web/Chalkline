@@ -3,7 +3,7 @@ import type { BinaryFileData, LibraryItems } from '@excalidraw/excalidraw/types'
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types'
 import type { ExcalidrawElementSkeleton } from '@excalidraw/excalidraw/data/transform'
 
-export type View = 'doc' | 'split' | 'canvas'
+export type View = 'doc' | 'split' | 'canvas' | '3d'
 
 /** Small record for the dashboard, stored apart from the content so listing files stays fast. */
 export interface FileMeta {
