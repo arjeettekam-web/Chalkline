@@ -31,7 +31,7 @@ function useUpdates() {
   }, [offlineReady])
   useEffect(() => {
     if (!needRefresh) return
-    toast('A new version of Chalkline is ready.', {
+    toast('A new version of Boardwright is ready.', {
       sticky: true,
       action: { label: 'Reload', run: () => void flushSaves().then(() => updateServiceWorker(true)) },
     })

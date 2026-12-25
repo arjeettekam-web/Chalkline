@@ -99,7 +99,7 @@ export function Dashboard() {
   const online = useOnline()
 
   useEffect(() => {
-    document.title = 'Chalkline'
+    document.title = 'Boardwright'
   }, [])
   // A folder deleted in another tab should not leave us looking at nothing.
   const seenFolders = useRef(new Set<string>())
@@ -176,7 +176,7 @@ export function Dashboard() {
           { label: 'Duplicate', icon: <Copy size={15} />, onSelect: () => run(duplicateFile(f.id)) },
           {
             label: 'Download backup', icon: <Download size={15} />,
-            onSelect: () => run(backupFile(f.id).then((b) => download(new Blob([JSON.stringify(b)], { type: 'application/json' }), fileName(f.title, 'chalkline.json')))),
+            onSelect: () => run(backupFile(f.id).then((b) => download(new Blob([JSON.stringify(b)], { type: 'application/json' }), fileName(f.title, 'boardwright.json')))),
           },
           ...(folders.length ? ['Move to', ...(f.folderId ? [{ label: 'No folder', icon: <FolderInput size={15} />, onSelect: () => run(updateMeta(f.id, { folderId: null })) }] : []),
             ...folders.filter((d) => d.id !== f.folderId).map((d) => ({ label: d.name, icon: <FolderIcon size={15} />, onSelect: () => run(updateMeta(f.id, { folderId: d.id })) }))] : []),
@@ -215,7 +215,7 @@ export function Dashboard() {
       <aside className="side">
         <div className="brand">
           <img src="./icon.svg" alt="" width={24} height={24} />
-          <span>Chalkline</span>
+          <span>Boardwright</span>
         </div>
         <button className="btn primary" onClick={() => create(null)}>
           <Plus size={16} /> New file
@@ -271,7 +271,7 @@ export function Dashboard() {
           <button
             className="btn ghost"
             disabled={!files?.length}
-            onClick={() => run(backupAll().then((b) => download(new Blob([JSON.stringify(b)], { type: 'application/json' }), fileName(`chalkline-backup-${new Date().toISOString().slice(0, 10)}`, 'chalkline.json'))))}
+            onClick={() => run(backupAll().then((b) => download(new Blob([JSON.stringify(b)], { type: 'application/json' }), fileName(`boardwright-backup-${new Date().toISOString().slice(0, 10)}`, 'boardwright.json'))))}
           >
             <Download size={16} /> Back up everything
           </button>

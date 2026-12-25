@@ -303,7 +303,7 @@ export function exportDrawio(elements: readonly ExcalidrawElement[], files: Bina
     }
   }
   return (
-    `<?xml version="1.0" encoding="UTF-8"?>\n<mxfile host="Chalkline"><diagram name="${esc(title)}" id="chalkline">` +
+    `<?xml version="1.0" encoding="UTF-8"?>\n<mxfile host="Boardwright"><diagram name="${esc(title)}" id="boardwright">` +
     `<mxGraphModel grid="1" gridSize="10" page="0" math="0" shadow="0"><root><mxCell id="0"/><mxCell id="1" parent="0"/>${out.join('')}</root></mxGraphModel></diagram></mxfile>\n`
   )
 }

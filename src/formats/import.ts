@@ -64,7 +64,7 @@ const drawio = async (xml: string, title: string): Promise<Imported[]> =>
 export async function readImport(file: File): Promise<Imported[]> {
   const name = file.name
   const ext = name.toLowerCase().match(/\.[a-z0-9]+$/)?.[0] ?? ''
-  const title = name.replace(/(\.excalidraw|\.drawio|\.chalkline)?\.[a-z0-9]+$/i, '') || 'Imported'
+  const title = name.replace(/(\.excalidraw|\.drawio|\.boardwright|\.chalkline)?\.[a-z0-9]+$/i, '') || 'Imported'
 
   if (ext === '.excalidrawlib') return [{ kind: 'library', items: await loadLibraryFromBlob(file) }]
   if (['.jpg', '.jpeg', '.gif', '.webp'].includes(ext)) return [await imageSeed(file, title)]
@@ -96,8 +96,8 @@ export async function readImport(file: File): Promise<Imported[]> {
     const type = (json as { type?: string }).type
     if (type === 'excalidrawlib') return [{ kind: 'library', items: await loadLibraryFromBlob(file) }]
     if (type === 'excalidraw') return [await scene(new Blob([text], { type: 'application/json' }), title)]
-    throw new Error(`“${name}” is a JSON file, but not an Excalidraw drawing or a Chalkline backup.`)
+    throw new Error(`“${name}” is a JSON file, but not an Excalidraw drawing or a Boardwright backup.`)
   }
   if (['.md', '.markdown', '.txt'].includes(ext)) return [{ kind: 'doc', title, doc: text }]
-  throw new Error(`Chalkline can't open “${name}”. It reads ${IMPORT_FORMATS}.`)
+  throw new Error(`Boardwright can't open “${name}”. It reads ${IMPORT_FORMATS}.`)
 }

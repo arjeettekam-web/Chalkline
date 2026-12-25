@@ -26,8 +26,8 @@ export default defineConfig({
       // when to switch, so an update never interrupts a drawing.
       registerType: 'prompt',
       manifest: {
-        name: 'Chalkline',
-        short_name: 'Chalkline',
+        name: 'Boardwright',
+        short_name: 'Boardwright',
         description: 'Whiteboard, docs and diagram-as-code. Everything stays in your browser.',
         start_url: './',
         scope: './',

@@ -1,10 +1,10 @@
-# Chalkline
+# Boardwright
 
 A whiteboard, a Markdown document and diagram-as-code in one file — running entirely in your browser.
 
 No account, no server, no tracking. Files are stored in the browser you draw in, the app keeps working without a connection, and everything you make can be exported in formats other tools read.
 
-![A Chalkline file: a design document on the left, its architecture diagram on the right](docs/screenshot.png)
+![A Boardwright file: a design document on the left, its architecture diagram on the right](docs/screenshot.png)
 
 Built for software engineers and product managers: architecture diagrams, sequence diagrams, schemas, roadmaps, PRDs and design docs.
 
@@ -30,7 +30,7 @@ Built for software engineers and product managers: architecture diagrams, sequen
 | draw.io / diagrams.net `.drawio` | ✓ | ✓ | Boxes, ellipses, diamonds, text, connectors, images, groups, colours and line styles. Other draw.io shapes arrive as rectangles; freehand strokes leave as polylines. Multi-page files become one file per page. |
 | Mermaid `.mmd` | ✓ | | Becomes editable shapes. |
 | Markdown `.md` | ✓ | ✓ | The document. |
-| Chalkline backup `.chalkline.json` | ✓ | ✓ | One file or everything: drawings, documents, images, folders. |
+| Boardwright backup `.boardwright.json` | ✓ | ✓ | One file or everything: drawings, documents, images, folders. |
 
 Import from the dashboard to make a new file, or from inside a file (or by dropping onto the canvas) to add to it.
 
@@ -39,7 +39,7 @@ Import from the dashboard to make a new file, or from inside a file (or by dropp
 Files live in this browser's IndexedDB, on this device. Nothing is uploaded. That also means:
 
 - Another browser or device does not see them. Move files with **Back up everything** and **Import**.
-- Clearing site data for the page deletes them. Chalkline asks the browser for persistent storage, but a backup is the only real safety net.
+- Clearing site data for the page deletes them. Boardwright asks the browser for persistent storage, but a backup is the only real safety net.
 
 ## Run it locally
 
@@ -65,7 +65,7 @@ Every push to `main` then runs [`.github/workflows/deploy.yml`](.github/workflow
 
 ### How updates reach people
 
-A service worker caches the app (about 5 MB) on the first visit. When a new version is deployed, open tabs download it in the background and show **“A new version of Chalkline is ready — Reload”**. Nothing reloads by itself, so an update never interrupts a drawing. Tabs check for a new version when they are opened, when they regain focus and once an hour.
+A service worker caches the app (about 5 MB) on the first visit. When a new version is deployed, open tabs download it in the background and show **“A new version of Boardwright is ready — Reload”**. Nothing reloads by itself, so an update never interrupts a drawing. Tabs check for a new version when they are opened, when they regain focus and once an hour.
 
 Two things are fetched only when first needed and then cached: the Chinese handwriting font (13 MB) and the canvas's non-English translations.
 
@@ -98,6 +98,6 @@ The dashboard does not load the canvas code; that arrives when a file is opened.
 
 ## Credits and licence
 
-Chalkline is [MIT licensed](LICENSE). It stands on [Excalidraw](https://github.com/excalidraw/excalidraw) (canvas), [mermaid-to-excalidraw](https://github.com/excalidraw/mermaid-to-excalidraw) and [Pele](https://github.com/obsidianmd/pele) (Mermaid), [CodeMirror](https://codemirror.net/) (editor), [marked](https://github.com/markedjs/marked) and [DOMPurify](https://github.com/cure53/DOMPurify) (preview), [idb](https://github.com/jakearchibald/idb) and [Workbox](https://github.com/GoogleChrome/workbox) — all MIT, ISC or Apache-2.0 licensed.
+Boardwright is [MIT licensed](LICENSE). It stands on [Excalidraw](https://github.com/excalidraw/excalidraw) (canvas), [mermaid-to-excalidraw](https://github.com/excalidraw/mermaid-to-excalidraw) and [Pele](https://github.com/obsidianmd/pele) (Mermaid), [CodeMirror](https://codemirror.net/) (editor), [marked](https://github.com/markedjs/marked) and [DOMPurify](https://github.com/cure53/DOMPurify) (preview), [idb](https://github.com/jakearchibald/idb) and [Workbox](https://github.com/GoogleChrome/workbox) — all MIT, ISC or Apache-2.0 licensed.
 
-Chalkline is an independent project and is not affiliated with Eraser, Excalidraw or diagrams.net.
+Boardwright is an independent project and is not affiliated with Eraser, Excalidraw or diagrams.net.

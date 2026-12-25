@@ -139,7 +139,10 @@ select, input[type='search'], .field input { height: 34px; border: 1px solid var
 .doc-pane { display: flex; flex-direction: column; min-width: 0; background: var(--surface); }
 .view-split .doc-pane { width: var(--split); flex: none; }
 .view-doc .doc-pane { flex: 1; }
-.canvas-pane { flex: 1; min-width: 0; position: relative; }
+.canvas-pane { flex: 1; min-width: 0; position: relative; --dock: 216px; }
+.canvas-host { flex: 1; min-width: 0; height: 100%; position: relative; }
+.style-dock { display: none; }
+.style-dock p { margin: 0; padding: 18px 14px; color: var(--muted); font-size: 12.5px; }
 .splitter { width: 7px; flex: none; margin: 0 -3px; z-index: 5; cursor: col-resize; background: linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat; touch-action: none; }
 .splitter:hover, .splitter:focus-visible { background: var(--accent); box-shadow: none; }
 .doc-bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px; border-bottom: 1px solid var(--border); }
@@ -189,6 +192,52 @@ select, input[type='search'], .field input { height: 34px; border: 1px solid var
   --color-surface-lowest: var(--surface); --color-surface-low: var(--raised); --color-surface-mid: var(--raised); --color-surface-high: var(--raised);
   --color-on-surface: var(--text); --text-primary-color: var(--text);
   --default-border-color: var(--border); --sidebar-border-color: var(--border); --button-hover-bg: var(--raised);
+}
+
+/* ---------- canvas layout: tools down the left, style options on the right ----------
+   .desk: the canvas is wide enough for Excalidraw's desktop layout.
+   .docked: also wide enough to give the style options their own pane. */
+.canvas-pane.desk .App-menu_top { grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; row-gap: 12px; align-items: start; }
+.canvas-pane.desk .App-menu_top > .shapes-section { grid-column: 1; grid-row: 2; justify-content: flex-start; }
+.canvas-pane.desk .App-menu_top > .layer-ui__wrapper__top-right { grid-column: 3; grid-row: 1; }
+/* Unpositioned, so the hint and the options panel place themselves against the whole canvas. */
+.canvas-pane.desk .shapes-section > div, .canvas-pane.desk .App-toolbar { position: static !important; }
+.canvas-pane.desk .App-toolbar > .Stack_horizontal { grid-auto-flow: row; justify-items: center; }
+.canvas-pane.desk .App-toolbar__divider { width: 24px; height: 1px; margin: 2px 0; }
+.canvas-pane.desk .HintViewer { top: 8px; left: 0; width: 100%; margin: 0; }
+/* The extra-tools menu opens beside the toolbar, clear of the zoom controls. */
+.canvas-pane.desk .App-toolbar .dropdown-menu { top: auto; bottom: 52px; left: 56px; right: auto; width: max-content; margin: 0; }
+.canvas-pane.desk .App-menu_top__left, .canvas-pane.desk .App-menu_top__left > * { position: static; }
+/* Not enough room for a pane: the options float at the right instead. */
+.canvas-pane.desk .App-menu__left { left: auto; right: 0; top: 48px; }
+
+/* Style options as a pane fixed to the right edge. The canvas ends where the pane begins,
+   so nothing is ever drawn underneath it. */
+.canvas-pane.docked { display: flex; }
+.canvas-pane.docked .style-dock { display: block; width: var(--dock); flex: none; border-left: 1px solid var(--border); background: var(--surface); }
+.canvas-pane.docked .excalidraw.excalidraw { overflow: visible; }
+.canvas-pane.docked .App-menu__left { right: calc(-16px - var(--dock)); top: -16px; width: var(--dock); height: calc(100% + 32px); max-height: none !important; padding: 16px 14px; border-radius: 0; box-shadow: none; background: var(--surface); }
+
+/* Collapsing the options: the pane (or the floating panel) goes away and a tab on the edge brings it back. */
+.canvas-pane.options-closed .App-menu__left { display: none; }
+.dock-handle { position: absolute; z-index: 5; top: 50%; right: 0; transform: translateY(-50%); display: grid; place-items: center; width: 18px; height: 56px; padding: 0; border: 1px solid var(--border); border-right: 0; border-radius: 8px 0 0 8px; background: var(--surface); color: var(--muted); cursor: pointer; }
+.dock-handle:hover { background: var(--raised); color: var(--text); }
+.canvas-pane.docked .dock-handle { right: var(--dock); }
+
+/* Grid switch, next to undo and redo. */
+.canvas-toggle { display: inline-flex; align-items: center; gap: 6px; height: 36px; margin-left: 8px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--island-bg-color); color: var(--text); font: 500 13px var(--sans); cursor: pointer; pointer-events: all; box-shadow: var(--shadow-island, none); }
+.canvas-toggle:hover { background: var(--raised); }
+.canvas-toggle[aria-pressed='true'] { background: var(--accent-soft); }
+
+/* A soft light that follows the pointer over the canvas: above the drawing, below the controls. */
+.canvas-pane .excalidraw.excalidraw::after { content: ''; position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0; transition: opacity 0.25s; background: radial-gradient(110px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--accent) 6%, transparent), transparent 75%); }
+.canvas-pane[data-glow] .excalidraw.excalidraw::after { opacity: 1; }
+.canvas-pane.docked .excalidraw.excalidraw::after { clip-path: inset(0); }
+
+/* Short windows: two columns of tools instead of one tall one. */
+@media (max-height: 740px) {
+  .canvas-pane.desk .App-toolbar > .Stack_horizontal { grid-auto-flow: column; grid-template-rows: repeat(8, auto); }
+  .canvas-pane.desk .App-toolbar .dropdown-menu { left: 96px; }
 }
 
 @media (max-width: 760px) {

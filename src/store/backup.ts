@@ -11,7 +11,7 @@ interface BackupFile {
 }
 
 export interface Backup {
-  type: 'chalkline'
+  type: 'boardwright'
   version: 1
   exportedAt: number
   folders: Folder[]
@@ -27,14 +27,14 @@ async function pack(id: string): Promise<BackupFile> {
 }
 
 export async function backupFile(id: string): Promise<Backup> {
-  return { type: 'chalkline', version: 1, exportedAt: Date.now(), folders: [], files: [await pack(id)] }
+  return { type: 'boardwright', version: 1, exportedAt: Date.now(), folders: [], files: [await pack(id)] }
 }
 
 export async function backupAll(): Promise<Backup> {
   const files = []
   for (const f of await listFiles()) files.push(await pack(f.id))
   return {
-    type: 'chalkline',
+    type: 'boardwright',
     version: 1,
     exportedAt: Date.now(),
     folders: await listFolders(),
@@ -44,11 +44,12 @@ export async function backupAll(): Promise<Backup> {
 }
 
 export const isBackup = (x: unknown): x is Backup =>
-  !!x && typeof x === 'object' && (x as Backup).type === 'chalkline' && Array.isArray((x as Backup).files)
+  // 'chalkline' is the app's earlier name; its backups are the same format.
+  !!x && typeof x === 'object' && ['boardwright', 'chalkline'].includes((x as Backup).type) && Array.isArray((x as Backup).files)
 
 /** Only ever adds: files already here are skipped if unchanged, else restored as a copy. */
 export async function restoreBackup(b: Backup): Promise<{ ids: string[]; skipped: number }> {
-  if (b.version !== 1) throw new Error('This backup was made by a newer version of Chalkline.')
+  if (b.version !== 1) throw new Error('This backup was made by a newer version of Boardwright.')
   const existing = await listFolders()
   const folderIds = new Map<string, string>()
   for (const f of b.folders ?? []) {

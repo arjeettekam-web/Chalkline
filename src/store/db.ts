@@ -1,4 +1,4 @@
-import { openDB, type DBSchema } from 'idb'
+import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { BinaryFileData, LibraryItems } from '@excalidraw/excalidraw/types'
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types'
 import type { ExcalidrawElementSkeleton } from '@excalidraw/excalidraw/data/transform'
@@ -35,6 +35,8 @@ export interface FileContent {
   background: string | null
   grid: boolean
   view: View
+  /** Where the canvas was last looking, so the file reopens at the same spot. */
+  viewport?: { scrollX: number; scrollY: number; zoom: number }
   seed?: Seed
 }
 
@@ -58,7 +60,32 @@ interface Schema extends DBSchema {
   kv: { key: string; value: unknown }
 }
 
-const db = openDB<Schema>('chalkline', 1, {
+/** The app's name before it was renamed. Files saved under it are carried over once. */
+const OLD_NAME = 'chalkline'
+const STORES = ['files', 'contents', 'assets', 'folders', 'kv'] as const
+
+async function adoptOldDatabase(d: IDBPDatabase<Schema>) {
+  const names = (await indexedDB.databases?.().catch(() => []))?.map((x) => x.name) ?? []
+  if (!names.includes(OLD_NAME)) return
+  const old = await openDB(OLD_NAME)
+  try {
+    if ((await d.count('files')) === 0) {
+      for (const store of STORES) {
+        if (!old.objectStoreNames.contains(store)) continue
+        const [keys, values] = await Promise.all([old.getAllKeys(store), old.getAll(store)])
+        const tx = d.transaction(store, 'readwrite')
+        // Only "kv" keeps its keys outside the stored value.
+        values.forEach((v, i) => void (store === 'kv' ? tx.store.put(v, keys[i] as string) : tx.store.put(v)))
+        await tx.done
+      }
+    }
+  } finally {
+    old.close()
+  }
+  await deleteDB(OLD_NAME)
+}
+
+const db = openDB<Schema>('boardwright', 1, {
   upgrade(d) {
     d.createObjectStore('files', { keyPath: 'id' })
     d.createObjectStore('contents', { keyPath: 'id' })
@@ -66,6 +93,10 @@ const db = openDB<Schema>('chalkline', 1, {
     d.createObjectStore('folders', { keyPath: 'id' })
     d.createObjectStore('kv')
   },
+}).then(async (d) => {
+  // If carrying over fails, the old data stays where it is for the next visit.
+  await adoptOldDatabase(d).catch(() => {})
+  return d
 })
 
 export const newId = () => crypto.randomUUID()
@@ -83,7 +114,7 @@ export type Change =
       doc?: string
     }
 
-const channel = new BroadcastChannel('chalkline')
+const channel = new BroadcastChannel('boardwright')
 const listListeners = new Set<() => void>()
 const remoteListeners = new Set<(c: Change) => void>()
 

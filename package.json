@@ -1,5 +1,5 @@
 {
-  "name": "chalkline",
+  "name": "boardwright",
   "version": "0.1.0",
   "description": "Local-first whiteboard, docs and diagram-as-code for engineers and product managers. No backend, no login, works offline.",
   "license": "MIT",

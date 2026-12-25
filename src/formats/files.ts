@@ -4,7 +4,7 @@ export const IMPORT_ACCEPT =
   '.excalidraw,.excalidrawlib,.drawio,.xml,.mmd,.mermaid,.md,.markdown,.txt,.json,.png,.svg,.jpg,.jpeg,.gif,.webp'
 
 export const IMPORT_FORMATS =
-  'Excalidraw (.excalidraw, .excalidrawlib), draw.io (.drawio), Mermaid (.mmd), Markdown (.md), images (PNG, SVG, JPG, GIF, WebP) and Chalkline backups'
+  'Excalidraw (.excalidraw, .excalidrawlib), draw.io (.drawio), Mermaid (.mmd), Markdown (.md), images (PNG, SVG, JPG, GIF, WebP) and Boardwright backups'
 
 export function pickFiles(accept = IMPORT_ACCEPT, multiple = true): Promise<File[]> {
   return new Promise((resolve) => {

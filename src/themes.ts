@@ -75,7 +75,7 @@ export const canvasBackground = (t: Theme) => (t.dark ? beforeDarkFilter(t.canva
 
 // --- current theme ---
 
-const KEY = 'chalkline-theme'
+const KEY = 'boardwright-theme'
 const media = window.matchMedia('(prefers-color-scheme: dark)')
 const listeners = new Set<() => void>()
 

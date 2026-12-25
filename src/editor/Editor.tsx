@@ -1,10 +1,10 @@
 import {
-  CaptureUpdateAction, Excalidraw, hashElementsVersion, MainMenu, newElementWith, reconcileElements, restoreElements,
+  CaptureUpdateAction, Excalidraw, Footer, hashElementsVersion, MainMenu, newElementWith, reconcileElements, restoreElements,
   useHandleLibrary, viewportCoordsToSceneCoords,
 } from '@excalidraw/excalidraw'
 import type { ExcalidrawElement, OrderedExcalidrawElement } from '@excalidraw/excalidraw/element/types'
 import type { AppState, BinaryFileData, BinaryFiles, ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from '@excalidraw/excalidraw/types'
-import { ArrowLeft, Braces, Check, CircleAlert, Download, Eye, LoaderCircle, Pencil, Upload } from 'lucide-react'
+import { ArrowLeft, Braces, Check, ChevronLeft, ChevronRight, CircleAlert, Download, Eye, Grid3x3, LoaderCircle, Pencil, Upload } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { openDashboard } from '../App'
 import { addToLibrary, excerptOf } from '../dashboard/actions'
@@ -29,7 +29,7 @@ import { registerSave } from './saves'
 type Loaded = { meta: FileMeta; content: FileContent; assets: BinaryFileData[] }
 type SaveState = 'saved' | 'saving' | { error: string }
 
-const PREFS = 'chalkline-draw-prefs'
+const PREFS = 'boardwright-draw-prefs'
 /** Clean lines and a plain font suit architecture diagrams better than the sketchy default. */
 const DEFAULT_PREFS = { currentItemRoughness: 0, currentItemFontFamily: 6 }
 const readPrefs = (): Partial<AppState> => {
@@ -89,8 +89,15 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
   const [saveState, setSaveState] = useState<SaveState>('saved')
   const [codeDialog, setCodeDialog] = useState<{ code?: string; replace?: string } | null>(null)
   const [hasDrawing, setHasDrawing] = useState(content.elements.length > 0 || !!content.seed)
-  const [split, setSplit] = useState(() => Number(localStorage.getItem('chalkline-split')) || 40)
+  const [split, setSplit] = useState(() => Number(localStorage.getItem('boardwright-split')) || 40)
   const docRef = useRef<DocHandle>(null)
+  const [grid, setGrid] = useState(content.grid)
+  const [optionsOpen, setOptionsOpen] = useState(() => localStorage.getItem('boardwright-options') !== 'closed')
+  const toggleOptions = () =>
+    setOptionsOpen((open) => {
+      localStorage.setItem('boardwright-options', open ? 'closed' : 'open')
+      return !open
+    })
 
   // Everything the save loop needs, kept out of React state so typing and drawing stay cheap.
   const s = useRef({
@@ -106,6 +113,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
     thumbStale: !initialMeta.thumb && content.elements.length > 0,
     saving: Promise.resolve(),
     view: content.view,
+    viewport: content.viewport,
     dark: theme.dark,
     themeBackground: canvasBackground(theme),
     /** The theme colour the canvas currently shows; anything else is the user's own choice. */
@@ -137,7 +145,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
     if (!s.dirty.size) return s.saving
     const dirty = new Set(s.dirty)
     s.dirty.clear()
-    const patch: Partial<FileContent> = { view: s.view }
+    const patch: Partial<FileContent> = { view: s.view, viewport: s.viewport }
     let newAssets: BinaryFileData[] = []
     let all: readonly ExcalidrawElement[] | undefined
     if (dirty.has('doc')) patch.doc = s.doc
@@ -152,7 +160,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
       if (s.clearSeed) patch.seed = undefined
     }
     const changed = dirty.has('doc') || dirty.has('scene')
-    setSaveState('saving')
+    if (changed) setSaveState('saving')
     s.saving = s.saving
       .then(() => saveContent(id, patch, newAssets, changed))
       .then(
@@ -207,9 +215,18 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
   const initialData = useMemo<ExcalidrawInitialDataState>(
     () => ({
       elements: restoreElements(content.elements, null, { repairBindings: true }),
-      appState: { ...readPrefs(), viewBackgroundColor: content.background ?? s.themeBackground, gridModeEnabled: content.grid },
+      appState: {
+        ...readPrefs(),
+        viewBackgroundColor: content.background ?? s.themeBackground,
+        gridModeEnabled: content.grid,
+        ...(content.viewport && {
+          scrollX: content.viewport.scrollX,
+          scrollY: content.viewport.scrollY,
+          zoom: { value: content.viewport.zoom as AppState['zoom']['value'] },
+        }),
+      },
       files: Object.fromEntries(assets.map((a) => [a.id, a])) as BinaryFiles,
-      scrollToContent: true,
+      scrollToContent: !content.viewport,
     }),
     // Read once; the canvas owns the drawing after that.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -231,6 +248,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
         s.version = version
         s.background = bg
         s.grid = appState.gridModeEnabled
+        setGrid(s.grid)
         setHasDrawing(elements.some((e) => !e.isDeleted))
         touch('scene')
       }
@@ -242,10 +260,10 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
     [s, touch],
   )
 
-  // Open with the whole drawing in view (never zoomed in past 100%).
+  // Reopen where the user left off; a file never looked at opens with the whole drawing in view.
   useEffect(() => {
-    if (api && content.elements.length) api.scrollToContent(undefined, { fitToContent: true, animate: false })
-  }, [api, content.elements.length])
+    if (api && content.elements.length && !content.viewport) api.scrollToContent(undefined, { fitToContent: true, animate: false })
+  }, [api, content.elements.length, content.viewport])
 
   // Follow the app theme while the file has no background of its own.
   useEffect(() => {
@@ -367,7 +385,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
   // ----- title, view -----
 
   useEffect(() => {
-    document.title = `${title || 'Untitled'} – Chalkline`
+    document.title = `${title || 'Untitled'} – Boardwright`
   }, [title])
   // Pick up a rename from another tab, unless this tab is mid-edit.
   useEffect(() => {
@@ -385,9 +403,22 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
     s.view = v
     touch('view')
   }
+  // The canvas pane's width decides its layout: below 731px Excalidraw uses its own phone layout.
+  const paneRef = useRef<HTMLElement>(null)
+  const [paneWidth, setPaneWidth] = useState(0)
   useEffect(() => {
-    if (shownView !== 'doc') api?.refresh()
-  }, [api, shownView, split])
+    const ro = new ResizeObserver(([e]) => setPaneWidth(e.contentRect.width))
+    ro.observe(paneRef.current!)
+    return () => ro.disconnect()
+  }, [])
+
+  const docked = paneWidth >= 960 && optionsOpen
+  useEffect(() => {
+    if (shownView === 'doc') return
+    // The canvas only re-measures itself on a window resize, so tell it when its pane changes size.
+    window.dispatchEvent(new Event('resize'))
+    api?.refresh()
+  }, [api, shownView, split, docked])
 
   // ----- import / export -----
 
@@ -516,7 +547,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
             null,
             {
               label: 'Whole file (backup)', hint: '.json',
-              onSelect: () => void flush().then(() => backupFile(id)).then((b) => download(new Blob([JSON.stringify(b)], { type: 'application/json' }), fileName(title, 'chalkline.json')), toastError),
+              onSelect: () => void flush().then(() => backupFile(id)).then((b) => download(new Blob([JSON.stringify(b)], { type: 'application/json' }), fileName(title, 'boardwright.json')), toastError),
             },
           ]}
         />
@@ -586,11 +617,21 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
               el.addEventListener('pointermove', move)
               el.addEventListener('pointerup', up)
             }}
-            onLostPointerCapture={() => localStorage.setItem('chalkline-split', String(Math.round(split)))}
+            onLostPointerCapture={() => localStorage.setItem('boardwright-split', String(Math.round(split)))}
           />
         )}
         <section
-          className="canvas-pane"
+          ref={paneRef}
+          className={`canvas-pane${paneWidth >= 731 ? ' desk' : ''}${docked ? ' docked' : ''}${optionsOpen ? '' : ' options-closed'}`}
+          // A soft light follows the pointer across the canvas (see .excalidraw::after).
+          onPointerMove={(e) => {
+            const pane = e.currentTarget
+            const box = pane.getBoundingClientRect()
+            pane.style.setProperty('--mx', `${e.clientX - box.left}px`)
+            pane.style.setProperty('--my', `${e.clientY - box.top}px`)
+            pane.dataset.glow = 'on'
+          }}
+          onPointerLeave={(e) => delete e.currentTarget.dataset.glow}
           aria-label="Canvas"
           hidden={shownView === 'doc'}
           onDropCapture={(e) => {
@@ -601,10 +642,17 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
             void importInto([...e.dataTransfer.files], viewportCoordsToSceneCoords({ clientX: e.clientX, clientY: e.clientY }, api.getAppState()))
           }}
         >
+          <div className="canvas-host">
           <Excalidraw
             excalidrawAPI={setApi}
             initialData={initialData}
             onChange={onChange}
+            onScrollChange={(scrollX, scrollY, zoom) => {
+              const v = s.viewport
+              if (v && v.scrollX === scrollX && v.scrollY === scrollY && v.zoom === zoom.value) return
+              s.viewport = { scrollX, scrollY, zoom: zoom.value }
+              touch('view')
+            }}
             theme={theme.dark ? 'dark' : 'light'}
             autoFocus={content.view !== 'doc'}
             UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, toggleTheme: false, export: false } }}
@@ -617,7 +665,33 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
               <MainMenu.Separator />
               <MainMenu.DefaultItems.ChangeCanvasBackground />
             </MainMenu>
+            <Footer>
+              <button
+                className="canvas-toggle"
+                aria-pressed={grid}
+                title="Show a grid and snap shapes to it (Ctrl+')"
+                onClick={() => api?.updateScene({ appState: { gridModeEnabled: !grid }, captureUpdate: CaptureUpdateAction.NEVER })}
+              >
+                <Grid3x3 size={16} /> Grid
+              </button>
+            </Footer>
           </Excalidraw>
+          </div>
+          {/* The canvas draws its style options over this pane; the note shows when there are none. */}
+          {paneWidth >= 731 && (
+            <button
+              className="dock-handle"
+              aria-expanded={optionsOpen}
+              aria-label={optionsOpen ? 'Hide style options' : 'Show style options'}
+              title={optionsOpen ? 'Hide style options' : 'Show style options'}
+              onClick={toggleOptions}
+            >
+              {optionsOpen ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+            </button>
+          )}
+          <aside className="style-dock" aria-hidden>
+            <p>Pick a tool or select a shape to change its colours, lines and text.</p>
+          </aside>
         </section>
       </div>
 

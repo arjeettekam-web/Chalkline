@@ -15,7 +15,7 @@ export async function addToLibrary(items: LibraryItems) {
   return fresh.length
 }
 
-/** Turns imported files into new Chalkline files. Returns the ids created. */
+/** Turns imported files into new Boardwright files. Returns the ids created. */
 export async function importAsNewFiles(files: File[], folderId: string | null): Promise<string[]> {
   const created: string[] = []
   const notes: string[] = []

@@ -7,7 +7,7 @@ const fixture = (name: string) => `e2e/fixtures/${name}`
 const stored = (page: Page) =>
   page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve) => {
-      const q = indexedDB.open('chalkline')
+      const q = indexedDB.open('boardwright')
       q.onsuccess = () => resolve(q.result)
     })
     const all = (store: string) =>
@@ -340,4 +340,61 @@ test('dark themes colour the canvas and survive a reload', async ({ page }) => {
   await page.reload()
   await expect(canvas(page)).toBeVisible()
   expect(near(await pixel())).toBe(true)
+})
+
+test('a file reopens at the spot and zoom where it was left', async ({ page }) => {
+  await page.goto('/')
+  await page.locator('.template', { hasText: 'System architecture' }).click()
+  await expect.poll(async () => (await stored(page)).contents[0]?.elements.length).toBeGreaterThan(10)
+  const zoom = page.getByRole('button', { name: 'Reset zoom' })
+  const box = (await canvas(page).boundingBox())!
+  // Zoom in, then pan away with the hand tool.
+  await page.getByRole('button', { name: 'Zoom in' }).click()
+  await page.getByRole('button', { name: 'Zoom in' }).click()
+  const zoomed = await zoom.textContent()
+  await page.keyboard.press('h')
+  await page.mouse.move(box.x + 600, box.y + 400)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 300, box.y + 250, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(async () => (await stored(page)).contents[0].viewport).toBeTruthy()
+  await page.waitForTimeout(700)
+  const left = (await stored(page)).contents[0].viewport
+  const edited = (await stored(page)).files[0].updatedAt
+
+  await page.getByRole('button', { name: 'All files' }).click()
+  await page.getByRole('button', { name: 'Open System architecture' }).click()
+  await expect(zoom).toHaveText(zoomed!)
+  await page.waitForTimeout(800)
+  const after = await stored(page)
+  expect(after.contents[0].viewport).toEqual(left)
+  // Looking around is not an edit.
+  expect(after.files[0].updatedAt).toBe(edited)
+})
+
+test('files saved under the old app name are carried over', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('No files yet.')).toBeVisible()
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const q = indexedDB.open('chalkline', 1)
+        q.onupgradeneeded = () => {
+          q.result.createObjectStore('files', { keyPath: 'id' })
+          q.result.createObjectStore('contents', { keyPath: 'id' })
+          q.result.createObjectStore('kv')
+        }
+        q.onsuccess = () => {
+          const tx = q.result.transaction(['files', 'contents', 'kv'], 'readwrite')
+          tx.objectStore('files').put({ id: 'old1', title: 'From before', folderId: null, starred: true, trashedAt: null, createdAt: 1, updatedAt: 2 })
+          tx.objectStore('contents').put({ id: 'old1', doc: 'kept', elements: [], background: null, grid: false, view: 'doc' })
+          tx.objectStore('kv').put([], 'library')
+          tx.oncomplete = () => (q.result.close(), resolve())
+        }
+      }),
+  )
+  await page.reload()
+  await page.getByRole('button', { name: 'Open From before' }).click()
+  await expect(page.getByRole('textbox', { name: 'Document' })).toContainText('kept')
+  expect((await page.evaluate(() => indexedDB.databases())).map((d) => d.name)).toEqual(['boardwright'])
 })
