@@ -1,6 +1,6 @@
 {
   "name": "boardwright",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Local-first whiteboard, docs and diagram-as-code for engineers and product managers. No backend, no login, works offline.",
   "license": "MIT",
   "private": true,

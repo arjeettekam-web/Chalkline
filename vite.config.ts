@@ -1,6 +1,7 @@
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { defineConfig } from 'vitest/config'
+import { seo } from './scripts/seo.ts'
 
 export default defineConfig({
   // Relative, so the same build works at any GitHub Pages path or custom domain.
@@ -23,6 +24,7 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    seo(),
     VitePWA({
       // "prompt": a new version downloads in the background, then the user picks
       // when to switch, so an update never interrupts a drawing.
@@ -30,7 +32,7 @@ export default defineConfig({
       manifest: {
         name: 'Boardwright',
         short_name: 'Boardwright',
-        description: 'Whiteboard, docs and diagram-as-code. Everything stays in your browser.',
+        description: 'Free online whiteboard, docs, diagram as code and 3D. No login; everything stays in your browser.',
         start_url: './',
         scope: './',
         display: 'standalone',
@@ -45,7 +47,7 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         // The Chinese handwriting font is 13 MB and the UI is English only.
-        globIgnores: ['**/fonts/Xiaolai/**', '**/assets/locales/**'],
+        globIgnores: ['**/fonts/Xiaolai/**', '**/assets/locales/**', 'og.png'],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         navigateFallback: 'index.html',
         // The guide is its own page, not a route of the app.

@@ -1,15 +1,15 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { ORDER } from '../src/docs/order'
+import { render, slug } from '../src/docs/render'
 
 // The guide ships with the app, so it has to keep up with it. These checks fail the build
 // when a release forgets the guide, rather than leaving users with out-of-date help.
 const dir = 'docs/guide'
 const pages = readdirSync(dir).filter((f) => f.endsWith('.md'))
 const read = (f: string) => readFileSync(`${dir}/${f}`, 'utf8')
-const registry = readFileSync('src/docs/pages.ts', 'utf8')
-const ids = [...registry.matchAll(/\['([\w-]+)', '([\w.-]+\.md)'\]/g)].map((m) => ({ id: m[1], file: m[2] }))
+const ids = ORDER
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
-const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
 describe('the user guide', () => {
   it("describes the version being released: What's new starts with it", () => {
@@ -19,6 +19,23 @@ describe('the user guide', () => {
 
   it('lists every page file, and every listed page exists', () => {
     expect(ids.map((p) => p.file).sort()).toEqual([...pages].sort())
+  })
+
+  it('gives every page its own title and description, short enough for search results', () => {
+    expect(new Set(ORDER.map((p) => p.title)).size).toBe(ORDER.length)
+    for (const p of ORDER) {
+      expect(p.title.length, `Title of ${p.id}`).toBeLessThanOrEqual(60)
+      expect(p.description.length, `Description of ${p.id}`).toBeGreaterThanOrEqual(70)
+      expect(p.description.length, `Description of ${p.id}`).toBeLessThanOrEqual(160)
+    }
+  })
+
+  it('turns links between pages into real addresses', () => {
+    const at = (page: string) => render('[a](#/3d/layers) [b](#/start) [c](https://x.y)', page, (s) => s).html
+    expect(at('start')).toContain('href="./3d/#layers"')
+    expect(at('data')).toContain('href="../3d/#layers"')
+    expect(at('data')).toContain('href="../"')
+    expect(at('data')).toContain('href="https://x.y" target="_blank"')
   })
 
   it('has no broken pictures', () => {

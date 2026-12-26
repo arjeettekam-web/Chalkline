@@ -34,7 +34,7 @@ import { registerSave } from './saves'
 const Scene3D = lazy(() => import('../three/Scene3D'))
 
 /** The guide page that explains each view; the help button opens the one for the view on screen. */
-const GUIDE_PAGE: Record<View, string> = { doc: 'document', split: 'start', canvas: 'canvas', '3d': '3d' }
+const GUIDE_PAGE: Record<View, string> = { doc: 'document/', split: '', canvas: 'canvas/', '3d': '3d/' }
 
 type Loaded = { meta: FileMeta; content: FileContent; assets: BinaryFileData[] }
 type SaveState = 'saved' | 'saving' | { error: string }
@@ -687,7 +687,7 @@ function Loaded({ meta: initialMeta, content, assets }: Loaded) {
             },
           ]}
         />
-        <a className="icon-btn" href={`./docs/#/${GUIDE_PAGE[shownView]}`} target="_blank" rel="noopener" aria-label="Help and guide" title="Help and guide">
+        <a className="icon-btn" href={`./docs/${GUIDE_PAGE[shownView]}`} target="_blank" rel="noopener" aria-label="Help and guide" title="Help and guide">
           <CircleHelp size={17} />
         </a>
         <ThemePicker />

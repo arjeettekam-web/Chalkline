@@ -1,9 +1,8 @@
-import DOMPurify from 'dompurify'
 import { ArrowLeft, ArrowRight, Menu as MenuIcon } from 'lucide-react'
-import { marked } from 'marked'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ThemePicker } from '../ui/ThemePicker'
-import { APP_VERSION, imageUrl, PAGES, slug } from './pages'
+import { APP_VERSION, imageUrl, PAGES } from './pages'
+import { pageHref, render } from './render'
 
 /** A Mermaid diagram as a picture. Kept apart from the editor's code so the guide does not load the canvas. */
 async function mermaidPreview(code: string) {
@@ -13,61 +12,26 @@ async function mermaidPreview(code: string) {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
 
-/** "#/3d/layers" is the page "3d", scrolled to its heading "Layers". */
-const readHash = () => {
-  const [, page = '', heading = ''] = location.hash.split('/')
-  return { page: PAGES.some((p) => p.id === page) ? page : PAGES[0].id, heading }
-}
+/** The page this address is for: /docs/3d/ is "3d", /docs/ is the first page. */
+const pageId = /\/docs\/([\w-]+)\/?$/.exec(location.pathname)?.[1]
+const page = PAGES.find((p) => p.id === pageId) ?? PAGES[0]
+const index = PAGES.indexOf(page)
 
-function render(markdown: string) {
-  // {since 0.2.0} marks what a version added.
-  const marked_ = markdown.replace(/\{since (\d+\.\d+\.\d+)\}/g, '<span class="since">New in $1</span>')
-  const html = DOMPurify.sanitize(marked.parse(marked_, { gfm: true, async: false }))
-  const box = document.createElement('div')
-  box.innerHTML = html
-  const headings: { id: string; text: string }[] = []
-  for (const h of box.querySelectorAll('h2, h3')) {
-    h.id = slug(h.textContent ?? '')
-    if (h.tagName === 'H2') headings.push({ id: h.id, text: h.textContent ?? '' })
-  }
-  for (const img of box.querySelectorAll('img')) {
-    const src = img.getAttribute('src') ?? ''
-    if (!/^[a-z]+:/i.test(src)) img.src = imageUrl(src) ?? src
-    img.loading = 'lazy'
-  }
-  for (const a of box.querySelectorAll('a')) {
-    if (a.getAttribute('href')?.startsWith('#/')) continue
-    a.target = '_blank'
-    a.rel = 'noopener noreferrer'
-  }
-  for (const table of box.querySelectorAll('table')) {
-    const wrap = document.createElement('div')
-    wrap.className = 'table-wrap'
-    table.replaceWith(wrap)
-    wrap.append(table)
-  }
-  return { html: box.innerHTML, headings }
-}
+// Until 0.3.1 the pages were at /docs/#/3d/layers; keep those links working.
+const [, oldPage, oldHeading] = /^#\/([\w-]+)(?:\/([\w-]+))?$/.exec(location.hash) ?? []
+if (PAGES.some((p) => p.id === oldPage)) location.replace(pageHref(page.id, oldPage, oldHeading))
+
+const { html, headings } = render(page.markdown, page.id, imageUrl)
+const href = (id: string) => pageHref(page.id, id)
+/** From this page to the app's own folder. */
+const home = index === 0 ? '../' : '../../'
 
 export function Docs() {
-  const [at, setAt] = useState(readHash)
   const [menuOpen, setMenuOpen] = useState(false)
   const article = useRef<HTMLElement>(null)
-  const page = PAGES.find((p) => p.id === at.page)!
-  const index = PAGES.indexOf(page)
-  const { html, headings } = useMemo(() => render(page.markdown), [page])
 
   useEffect(() => {
-    const on = () => {
-      setAt(readHash())
-      setMenuOpen(false)
-    }
-    window.addEventListener('hashchange', on)
-    return () => window.removeEventListener('hashchange', on)
-  }, [])
-
-  useEffect(() => {
-    document.title = `${page.title} – Boardwright guide`
+    document.title = page.title
     const el = article.current!
     el.innerHTML = html
     // ```mermaid blocks are drawn as diagrams.
@@ -84,13 +48,9 @@ export function Docs() {
         () => {},
       )
     }
-  }, [html, page.title])
-
-  useEffect(() => {
-    const target = at.heading && document.getElementById(at.heading)
-    if (target) target.scrollIntoView()
-    else article.current?.closest('main')?.scrollTo(0, 0)
-  }, [at, html])
+    // The browser looked for the heading before it was on the page.
+    if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView()
+  }, [])
 
   return (
     <div className="docs">
@@ -98,15 +58,15 @@ export function Docs() {
         <button className="icon-btn docs-menu" aria-label="Pages" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
           <MenuIcon size={18} />
         </button>
-        <a className="brand" href="#/start">
-          <img src="../icon.svg" alt="" width={24} height={24} />
+        <a className="brand" href={href(PAGES[0].id)}>
+          <img src={`${home}icon.svg`} alt="" width={24} height={24} />
           <span>Boardwright guide</span>
         </a>
         <span className="docs-version" title="The version of Boardwright this guide describes">
           Version {APP_VERSION}
         </span>
         <div className="grow" />
-        <a className="btn primary" href="../">
+        <a className="btn primary" href={home}>
           Open Boardwright
         </a>
         <ThemePicker />
@@ -114,8 +74,8 @@ export function Docs() {
 
       <nav className={`docs-nav${menuOpen ? ' open' : ''}`} aria-label="Guide pages">
         {PAGES.map((p) => (
-          <a key={p.id} href={`#/${p.id}`} aria-current={p.id === page.id ? 'page' : undefined}>
-            {p.title}
+          <a key={p.id} href={href(p.id)} aria-current={p.id === page.id ? 'page' : undefined}>
+            {p.heading}
           </a>
         ))}
       </nav>
@@ -125,15 +85,15 @@ export function Docs() {
           <article className="doc-preview" ref={article} />
           <footer className="docs-pager">
             {index > 0 ? (
-              <a href={`#/${PAGES[index - 1].id}`}>
-                <ArrowLeft size={15} /> {PAGES[index - 1].title}
+              <a href={href(PAGES[index - 1].id)}>
+                <ArrowLeft size={15} /> {PAGES[index - 1].heading}
               </a>
             ) : (
               <span />
             )}
             {index < PAGES.length - 1 && (
-              <a href={`#/${PAGES[index + 1].id}`}>
-                {PAGES[index + 1].title} <ArrowRight size={15} />
+              <a href={href(PAGES[index + 1].id)}>
+                {PAGES[index + 1].heading} <ArrowRight size={15} />
               </a>
             )}
           </footer>
@@ -142,7 +102,7 @@ export function Docs() {
           <aside className="docs-toc" aria-label="On this page">
             <b>On this page</b>
             {headings.map((h) => (
-              <a key={h.id} href={`#/${page.id}/${h.id}`}>
+              <a key={h.id} href={`#${h.id}`}>
                 {h.text}
               </a>
             ))}

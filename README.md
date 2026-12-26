@@ -8,6 +8,8 @@ No account, no server, no tracking. Files are stored in the browser you draw in,
 
 Built for software engineers and product managers: architecture diagrams, sequence diagrams, schemas, roadmaps, PRDs and design docs.
 
+**Use it now: [boardwright.cogoworld.in](https://boardwright.cogoworld.in/)**
+
 **New here? Read the [user guide](docs/guide/01-getting-started.md).** It is also built into the app, under **Help and guide**, and works offline.
 
 ## What it does
@@ -76,6 +78,10 @@ npm run test:e2e   # browser tests against the build; needs Google Chrome
 
 Every push to `main` then runs [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml): tests, build, deploy. The build uses relative URLs, so it works at `https://<user>.github.io/<repo>/` or on a custom domain without configuration.
 
+### Search engines
+
+The build writes an HTML file for every guide page, `sitemap.xml` and `robots.txt` ([`scripts/seo.ts`](scripts/seo.ts)). They name the published address, so if you host your own copy, build with `SITE_URL=https://your.address`. The home page's title, description and keywords are in [`index.html`](index.html).
+
 ### How updates reach people
 
 A service worker caches the app (about 5 MB) on the first visit. When a new version is deployed, open tabs download it in the background and show **“A new version of Boardwright is ready — Reload”**. Nothing reloads by itself, so an update never interrupts a drawing. Tabs check for a new version when they are opened, when they regain focus and once an hour.
@@ -115,7 +121,7 @@ When you release a version:
 3. Update the pages the change touches, and mark new features with `{since x.y.z}`.
 4. If the interface changed, retake the pictures: `npm run build && npm run preview -- --port 4173`, then `npm run guide:screenshots` in another terminal.
 
-`npm test` fails if step 2 is missed, if a page links to a section or picture that does not exist, or if a `{since}` badge names a version with no changelog entry. A new page needs a line in [`src/docs/pages.ts`](src/docs/pages.ts).
+`npm test` fails if step 2 is missed, if a page links to a section or picture that does not exist, or if a `{since}` badge names a version with no changelog entry. A new page needs a line in [`src/docs/order.ts`](src/docs/order.ts), which also holds its title and description for search engines.
 
 ## Roadmap
 
