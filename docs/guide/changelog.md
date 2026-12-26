@@ -2,6 +2,10 @@
 
 Each version of Boardwright, newest first. The version you are using is shown at the top of this guide.
 
+## 0.3.2
+
+- **Fixed:** the logo and name no longer appear twice when Boardwright is installed as an app on a computer.
+
 ## 0.3.1
 
 - **Every guide page has its own address**, such as `/docs/3d/`, so you can bookmark it, share it and find it with a search engine. Old links still work.
