@@ -3,14 +3,54 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="description" content="Whiteboard, docs and diagram-as-code for engineers and product managers. No login, works offline, stays in your browser." />
+    <title>Boardwright – Free Online Whiteboard &amp; Diagram Tool</title>
+    <meta name="description" content="Free open-source online whiteboard for architecture diagrams, flowcharts, Mermaid diagram as code, docs and 3D. No login, works offline." />
+    <meta name="keywords" content="online whiteboard, free whiteboard, whiteboard no login, diagram tool, diagram as code, mermaid editor, architecture diagram tool, system design diagram, flowchart maker, sequence diagram tool, er diagram tool, offline whiteboard, open source whiteboard, draw.io viewer and editor, excalidraw editor, 2d to 3d" />
+    <link rel="canonical" href="%SITE%/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Boardwright" />
+    <meta property="og:title" content="Boardwright – Free Online Whiteboard &amp; Diagram Tool" />
+    <meta property="og:description" content="Whiteboard, Markdown docs, Mermaid diagram as code and 3D in one file. No login, works offline, stays in your browser." />
+    <meta property="og:url" content="%SITE%/" />
+    <meta property="og:image" content="%SITE%/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#2456d6" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
-    <title>Boardwright</title>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Boardwright",
+        "url": "%SITE%/",
+        "image": "%SITE%/og.png",
+        "description": "Free open-source online whiteboard with diagram as code, Markdown documents and a 3D view. No login; works offline.",
+        "applicationCategory": "DesignApplication",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires JavaScript",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "featureList": [
+          "Infinite whiteboard canvas",
+          "Mermaid diagram as code with editable shapes",
+          "Architecture, flowchart, sequence, ER, state and class diagrams",
+          "Markdown documents beside the diagram",
+          "3D view with glTF and STL export",
+          "draw.io, Excalidraw, PNG and SVG import and export",
+          "Works offline with no account"
+        ]
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <h1>Boardwright: free online whiteboard and diagram tool</h1>
+      <p>Draw architecture diagrams, flowcharts and sequence diagrams, write Mermaid diagram as code, keep Markdown docs beside them and turn drawings into 3D models. Boardwright runs in your browser and needs JavaScript.</p>
+      <p><a href="./docs/">Read the user guide</a></p>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

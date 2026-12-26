@@ -642,7 +642,7 @@ test('the user guide opens from the app, shows the current version and works off
   }
   // Links inside the guide go to the right section.
   await guide.getByRole('link', { name: 'Layers', exact: true }).first().click()
-  await expect(guide).toHaveURL(/#\/3d\/layers$/)
+  await expect(guide).toHaveURL(/\/docs\/3d\/#layers$/)
   await expect(guide.getByRole('heading', { name: 'Layers', level: 2 })).toBeInViewport()
 
   // From inside a file, the help button opens the page for the view on screen.
@@ -656,4 +656,42 @@ test('the user guide opens from the app, shows the current version and works off
   await guide.reload()
   await expect(guide.getByRole('heading', { name: 'The 3D view', level: 1 })).toBeVisible()
   await expect(guide.locator('article img').first()).toBeVisible()
+})
+
+test('search engines get real pages without running any script', async ({ page, request }) => {
+  const home = await (await request.get('/')).text()
+  expect(home).toContain('<link rel="canonical" href="https://boardwright.cogoworld.in/"')
+  expect(home).not.toContain('%SITE%')
+  JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(home)![1])
+  expect((await request.get('/og.png')).headers()['content-type']).toBe('image/png')
+  expect(await (await request.get('/robots.txt')).text()).toContain('Sitemap: https://boardwright.cogoworld.in/sitemap.xml')
+
+  const sitemap = await (await request.get('/sitemap.xml')).text()
+  const urls = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1])
+  expect(urls).toHaveLength(11)
+  const titles = new Set<string>()
+  for (const url of urls.slice(1)) {
+    const path = new URL(url).pathname
+    const html = await (await request.get(path)).text()
+    expect(html, path).toContain(`<link rel="canonical" href="${url}"`)
+    expect(html, path).toMatch(/<article[^>]*><h1>/)
+    expect(html, path).not.toContain('<!--guide-')
+    titles.add(/<title>(.*?)<\/title>/.exec(html)![1])
+    for (const [, src] of html.matchAll(/(?:src|href)="(\.\.?\/[^"#]*)/g))
+      expect((await request.get(new URL(src, `http://localhost:4173${path}`).pathname)).ok(), `${path} uses ${src}`).toBe(true)
+  }
+  expect(titles.size).toBe(10)
+
+  // Addresses from before 0.3.1 still lead to the right place.
+  await page.goto('/docs/#/3d/layers')
+  await expect(page).toHaveURL(/\/docs\/3d\/#layers$/)
+  await expect(page.getByRole('heading', { name: 'Layers', level: 2 })).toBeInViewport()
+
+  // A first visit introduces the app; it goes away once there is a file.
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'A free online whiteboard and diagram tool' })).toBeVisible()
+  await page.getByRole('button', { name: 'New file' }).click()
+  await page.getByRole('button', { name: 'All files' }).click()
+  await expect(page.locator('.card')).toHaveCount(1)
+  await expect(page.locator('.about')).toHaveCount(0)
 })

@@ -2,6 +2,11 @@
 
 Each version of Boardwright, newest first. The version you are using is shown at the top of this guide.
 
+## 0.3.1
+
+- **Every guide page has its own address**, such as `/docs/3d/`, so you can bookmark it, share it and find it with a search engine. Old links still work.
+- **An introduction for new visitors** on the dashboard, shown until you make your first file.
+
 ## 0.3.0
 
 - **This guide.** Open it from the **?** button in a file or **Help and guide** on the dashboard. It is part of the app, so it also works offline.

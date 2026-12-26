@@ -96,6 +96,37 @@ function Thumb({ file }: { file: FileMeta }) {
   return <FileText className="thumb-empty" size={28} strokeWidth={1.5} />
 }
 
+/** Introduces the app to first-time visitors, and to search engines, which always arrive with no files. */
+function About() {
+  return (
+    <section className="about" aria-labelledby="about-title">
+      <h2 id="about-title">A free online whiteboard and diagram tool</h2>
+      <p>
+        Boardwright puts a whiteboard, a Markdown document and a 3D view in one file. It is open source, needs no login, and keeps
+        everything in your browser.
+      </p>
+      <ul>
+        {ABOUT.map(([page, title, text]) => (
+          <li key={page}>
+            <h3>
+              <a href={`./docs/${page}/`}>{title}</a>
+            </h3>
+            <p>{text}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+const ABOUT = [
+  ['canvas', 'Online whiteboard', 'Draw architecture diagrams, flowcharts and wireframes on an infinite canvas with arrows that stay attached.'],
+  ['diagram-as-code', 'Diagram as code', 'Write Mermaid for sequence, ER, class and state diagrams and get shapes you can edit.'],
+  ['document', 'Docs beside diagrams', 'Keep the PRD, design doc or decision record in Markdown next to its diagram.'],
+  ['3d', '2D to 3D', 'Stand a drawing up as a 3D model and export it as glTF or STL.'],
+  ['import-export', 'draw.io and Excalidraw files', 'Open and save both, plus PNG, SVG and Markdown.'],
+  ['data', 'Private and offline', 'No account and no uploads. It keeps working without a connection.'],
+]
+
 export function Dashboard() {
   const { files, folders } = useLibrary()
   const [section, setSection] = useState<Section>({ type: 'all' })
@@ -105,7 +136,7 @@ export function Dashboard() {
   const online = useOnline()
 
   useEffect(() => {
-    document.title = 'Boardwright'
+    document.title = 'Boardwright – Free Online Whiteboard & Diagram Tool'
   }, [])
   // A folder deleted in another tab should not leave us looking at nothing.
   const seenFolders = useRef(new Set<string>())
@@ -390,6 +421,7 @@ export function Dashboard() {
             ))}
           </ul>
         )}
+        {files?.length === 0 && section.type === 'all' && !query && <About />}
       </main>
       {dragging && <div className="drop-hint">Drop to import</div>}
     </div>
